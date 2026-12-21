@@ -3,3 +3,4 @@
 # skrypt docelowo działa na Ubuntu - wymuszamy LF
 *.py   text eol=lf
 *.md   text eol=lf
+*.sh   text eol=lf

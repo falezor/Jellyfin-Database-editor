@@ -137,6 +137,7 @@ setup wizard asks for a data folder and a database.
 - **[Versions.md](Versions.md)** — English version history.
 - **[Wersje.md](Wersje.md)** — Polish version history.
 - **[README-extensivePL.md](README-extensivePL.md)** — extensive documentation in Polish.
+- **[Windows builds](windows/README.md)** and **[Linux and macOS builds](packaging/README.md)** — packaging instructions for a full checkout.
 
 ## License
 

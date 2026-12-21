@@ -26,3 +26,11 @@ windows/dist/
 windows/version_info.txt
 windows/*.spec
 windows/webview2/
+
+# Linux and macOS package output
+/.deb-build/
+/dist/
+/*.deb
+/*.AppImage
+/*.pkg
+/*.dmg
