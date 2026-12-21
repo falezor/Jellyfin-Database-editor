@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -10,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 import jf_browser as j
+import win_elevation as we
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -378,11 +380,58 @@ class JfVersionCacheTests(unittest.TestCase):
         j.save_settings = self.old_save
 
     def test_latest_detection_wins(self):
-        j.remember_jf_version({'Version': '10.10.7'})
+        j.remember_jf_server({'Version': '10.10.7'})
         self.assertEqual(j.SETTINGS['jf_version'], '10.10.7')
-        j.remember_jf_version({'Version': '10.11.0'})
+        j.remember_jf_server({'Version': '10.11.0'})
         self.assertEqual(j.SETTINGS['jf_version'], '10.11.0')
         self.assertEqual(j.last_known_jf_version(), '10.11.0')
+
+
+class JfConnectionTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(j, 'SETTINGS', {}))
+        self.enterContext(mock.patch.object(j, 'CFG', {}))
+        self.network = self.enterContext(mock.patch.object(j, 'read_network_xml', return_value=None))
+        self.save = self.enterContext(mock.patch.object(j, 'save_settings', return_value=True))
+
+    def test_disconnect_during_shutdown_is_not_a_wrong_port(self):
+        with mock.patch.object(j.http.client, 'HTTPConnection') as conn:
+            conn.return_value.getresponse.side_effect = j.http.client.RemoteDisconnected()
+            self.assertEqual(j.jf_detect()['state'], 'off')
+
+    def test_confirmed_port_is_retained_when_server_stops(self):
+        info = {'Version': '12.4.0'}
+        self.network.return_value = (8101, '', 'network.xml')
+        with mock.patch.object(j, 'jf_probe', return_value=('jellyfin', info)):
+            self.assertEqual(j.jf_detect()['port'], 8101)
+        self.assertEqual(j.SETTINGS['jf_last_port'], 8101)
+        self.save.assert_called_once()
+        self.network.return_value = None
+        with mock.patch.object(j, 'jf_probe', side_effect=[('refused', None), ('other', 'HTTP 404')]):
+            state = j.jf_detect()
+        self.assertEqual((state['state'], state['port']), ('off', 8101))
+
+    def test_explicit_port_wins_over_last_detection(self):
+        j.SETTINGS.update(jf_port=8101, jf_last_port=8102)
+        j.CFG['jf_port_override'] = 8103
+        self.network.return_value = (8104, '', 'network.xml')
+        with mock.patch.object(j, 'jf_probe', return_value=('refused', None)) as probe:
+            self.assertEqual(j.jf_detect()['port'], 8103)
+            probe.assert_called_once_with(8103, '')
+        self.assertEqual(j.SETTINGS['jf_port'], 8101)
+        self.save.assert_not_called()
+
+    def test_stopped_windows_service_does_not_report_wrong_port(self):
+        j.SETTINGS['jf_port'] = 8101
+        with mock.patch.object(j, 'jf_probe', return_value=('other', 'HTTP 404')), \
+                mock.patch.object(j, 'win_service_status') as service:
+            for stopped, pending in ((True, False), (False, True), (False, False)):
+                with self.subTest(stopped=stopped, pending=pending):
+                    service.return_value = {'stopped': stopped, 'stop_pending': pending}
+                    state = j.jf_detect()
+                    self.assertEqual((state['state'], state['port']),
+                                     ('off' if stopped or pending else 'wrong', 8101))
+            self.assertEqual(j.jf_detect(8101)['state'], 'wrong')
 
 
 class ValidDbFileTests(unittest.TestCase):
@@ -421,6 +470,17 @@ class ValidDbFileTests(unittest.TestCase):
         con.close()
         with self.assertRaises(ValueError):
             j.valid_db_file(other)
+
+
+class ModeBadgeTests(unittest.TestCase):
+    def test_windows_mode_is_in_initial_html(self):
+        for elevated, label in ((False, 'user'), (True, 'admin')):
+            with self.subTest(elevated=elevated), \
+                    mock.patch.object(j, 'platform_name', return_value='windows'), \
+                    mock.patch.object(j, 'IS_WIN_ADMIN', elevated), \
+                    mock.patch.dict(os.environ, {'JF_FORCE_LIMITED': ''}):
+                self.assertIn(f'<span id="topmode" class="{label}">{label.upper()}</span>',
+                              j.page_html())
 
 
 class VersionTests(unittest.TestCase):
@@ -535,11 +595,147 @@ class ReleaseFilterTests(unittest.TestCase):
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         self.assertTrue(mod.included('jf_browser.py'))
+        self.assertTrue(mod.included('win_elevation.py'))
         self.assertTrue(mod.included('README.md'))
         self.assertTrue(mod.included('ui/index.html'))
         self.assertFalse(mod.included('DB/jellyfin_mini.db'))
         self.assertFalse(mod.included('potencjalne poprawki/analiza.md'))
         self.assertFalse(mod.included('tmp/jfdb_x/work.db'))
+
+
+class WindowsServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.old_settings = dict(j.SETTINGS)
+        self.old_service = dict(j.SERVICE)
+
+    def tearDown(self):
+        j.SETTINGS.clear()
+        j.SETTINGS.update(self.old_settings)
+        j.SERVICE.clear()
+        j.SERVICE.update(self.old_service)
+
+    def test_detects_configured_windows_service(self):
+        j.SETTINGS['jf_service'] = 'windows:JellyfinServer'
+        with mock.patch.object(j, 'win_helper_available', return_value=True), \
+                mock.patch.object(j.welev, 'service_is_jellyfin', return_value=True), \
+                mock.patch.object(j.welev, 'service_query', return_value={'running': False}):
+            svc = j.svc_detect(True)
+        self.assertEqual(svc['kind'], 'windows')
+        self.assertEqual(svc['name'], 'JellyfinServer')
+
+    def test_run_windows_service_uses_uac_on_access_denied(self):
+        with mock.patch.object(j, 'win_helper_available', return_value=True), \
+                mock.patch.object(j.welev, 'service_is_jellyfin', return_value=True), \
+                mock.patch.object(j.welev, 'service_control', return_value=(False, 5)), \
+                mock.patch.object(j, 'win_elevate', return_value={'ok': True}) as elevate:
+            j.run_svc({'kind': 'windows', 'name': 'JellyfinServer'}, 'stop')
+        elevate.assert_called_once()
+        self.assertEqual(elevate.call_args.args[0]['op'], 'service_stop')
+        self.assertEqual(elevate.call_args.args[0]['service'], 'JellyfinServer')
+
+    def test_write_context_manages_only_running_service(self):
+        svc = {'kind': 'windows', 'name': 'JellyfinServer'}
+        with mock.patch.object(j, 'win_helper_available', return_value=True), \
+                mock.patch.object(j, 'svc_detect', return_value=svc), \
+                mock.patch.object(j, 'win_service_running', return_value=True):
+            self.assertEqual(j.win_write_context(True), (svc, True))
+            self.assertEqual(j.win_write_context(False), (svc, False))
+        with mock.patch.object(j, 'win_helper_available', return_value=True), \
+                mock.patch.object(j, 'svc_detect', return_value=svc), \
+                mock.patch.object(j, 'win_service_running', return_value=False):
+            self.assertEqual(j.win_write_context(True), (svc, False))
+
+
+class WindowsElevationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix='jfelev_')
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _db(self, name, value):
+        path = os.path.join(self.tmp, name)
+        con = sqlite3.connect(path)
+        try:
+            con.execute('CREATE TABLE BaseItems (Id TEXT PRIMARY KEY, Name TEXT)')
+            con.execute('INSERT INTO BaseItems VALUES (?, ?)', (name, value))
+            con.commit()
+        finally:
+            con.close()
+        return path
+
+    @unittest.skipUnless(we.IS_WINDOWS, 'Windows only')
+    def test_local_path_rejects_relative_unc_and_ads(self):
+        with self.assertRaises(ValueError):
+            we.local_path('jellyfin.db')
+        with self.assertRaises(ValueError):
+            we.local_path(r'\\server\share\jellyfin.db')
+        with self.assertRaises(ValueError):
+            we.local_path(r'C:\data\jellyfin.db:stream')
+        self.assertTrue(we.local_path(os.path.join(self.tmp, 'jellyfin.db')))
+
+    def test_helper_requires_valid_nonce(self):
+        with self.assertRaises(ValueError):
+            we.helper_handle({'op': 'ping'})
+        self.assertTrue(we.helper_handle({'op': 'ping', 'nonce': 'a' * 32})['ok'])
+
+    @unittest.skipUnless(we.IS_WINDOWS, 'Windows only')
+    def test_helper_install_and_backup(self):
+        src = self._db('new.db', 'new')
+        dst = self._db('jellyfin.db', 'old')
+        req = {'op': 'install_db', 'nonce': 'b' * 32, 'src': src, 'dst': dst,
+               'backup': True, 'restart': False, 'service': '', 'bak_keep': 10}
+        result = we.helper_handle(req)
+        self.assertTrue(result['ok'], result)
+        self.assertTrue(os.path.isfile(result['backup']))
+        con = sqlite3.connect(dst)
+        try:
+            self.assertEqual(con.execute('SELECT Name FROM BaseItems').fetchone()[0], 'new')
+        finally:
+            con.close()
+        con = sqlite3.connect(result['backup'])
+        try:
+            self.assertEqual(con.execute('SELECT Name FROM BaseItems').fetchone()[0], 'old')
+        finally:
+            con.close()
+
+    @unittest.skipUnless(we.IS_WINDOWS, 'Windows only')
+    def test_helper_prunes_old_baks(self):
+        db = self._db('jellyfin.db', 'db')
+        baks = []
+        for name in ('jellyfin.db-1999-01-01_00-00-00.bak',
+                     'jellyfin.db-2000-01-01_00-00-00.bak',
+                     'jellyfin.db-2001-01-01_00-00-00.bak'):
+            path = os.path.join(self.tmp, name)
+            with open(path, 'wb') as f:
+                f.write(b'bak')
+            baks.append(path)
+        now = time.time()
+        for i, path in enumerate(baks):
+            os.utime(path, (now + i, now + i))
+        result = we.helper_handle({'op': 'prune_baks', 'nonce': 'd' * 32, 'db': db,
+                                   'keep': 1, 'current': baks[-1]})
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(result['removed'], 2)
+        self.assertTrue(os.path.exists(baks[-1]))
+
+    def test_helper_refuses_non_jellyfin_service(self):
+        with self.assertRaises(ValueError):
+            we.helper_handle({'op': 'service_stop', 'nonce': 'c' * 32, 'service': 'Audiosrv'})
+
+    def test_run_helper_writes_error_result(self):
+        req = os.path.join(self.tmp, 'request.json')
+        res = os.path.join(self.tmp, 'result.json')
+        with open(req, 'w', encoding='utf-8') as f:
+            json.dump({'op': 'ping', 'nonce': 'bad'}, f)
+        self.assertEqual(we.run_helper(req, res), 1)
+        with open(res, encoding='utf-8') as f:
+            self.assertFalse(json.load(f)['ok'])
+
+    def test_windows_service_command(self):
+        self.assertEqual(j.svc_cmd('windows', 'JellyfinServer', 'stop'),
+                         ['sc.exe', 'stop', 'JellyfinServer'])
+        self.assertIsNone(j.svc_cmd('windows', 'bad name', 'stop'))
 
 
 if __name__ == '__main__':

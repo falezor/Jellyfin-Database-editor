@@ -2,7 +2,9 @@ param(
     [string]$PayloadX64 = "",
     [string]$PayloadX86 = "",
     [string]$Output = "",
-    [string]$Makensis = ""
+    [string]$Makensis = "",
+    [switch]$Offline,
+    [string]$WebView2OfflineX64 = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -28,8 +30,34 @@ foreach ($payload in @($PayloadX64, $PayloadX86)) {
     }
 }
 
+if ($Offline) {
+    if (-not $WebView2OfflineX64) {
+        $WebView2OfflineX64 = Join-Path $PSScriptRoot "webview2\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+    }
+    $WebView2OfflineX64 = [IO.Path]::GetFullPath($WebView2OfflineX64)
+    if (-not (Test-Path $WebView2OfflineX64)) {
+        $download = Join-Path $PSScriptRoot "download_webview2_offline.ps1"
+        if (-not (Test-Path $download)) {
+            throw "WebView2 offline installer is missing and download_webview2_offline.ps1 was not found."
+        }
+        & $download -Destination $WebView2OfflineX64
+    }
+    if (-not (Test-Path $WebView2OfflineX64)) {
+        throw "WebView2 offline installer not found: $WebView2OfflineX64"
+    }
+    $signature = Get-AuthenticodeSignature $WebView2OfflineX64
+    if ($signature.Status -ne "Valid" -or
+        $signature.SignerCertificate.Subject -notmatch "Microsoft Corporation") {
+        throw "WebView2 offline installer must be a valid Microsoft-signed file: $WebView2OfflineX64"
+    }
+}
+
 if (-not $Output) {
-    $Output = Join-Path $env:USERPROFILE "Downloads\jellyfin-db-editor_${version}_windows_x86_x64_setup.exe"
+    if ($Offline) {
+        $Output = Join-Path $env:USERPROFILE "Downloads\jellyfin-db-editor_${version}_windows_x64_offline_setup.exe"
+    } else {
+        $Output = Join-Path $env:USERPROFILE "Downloads\jellyfin-db-editor_${version}_windows_x86_x64_setup.exe"
+    }
 }
 $Output = [IO.Path]::GetFullPath($Output)
 $outputDir = Split-Path -Parent $Output
@@ -65,16 +93,23 @@ if (Test-Path $Output) { Remove-Item $Output -Force }
 Write-Host "Payload x64: $PayloadX64"
 Write-Host "Payload x86: $PayloadX86"
 Write-Host "Version:     $version"
+Write-Host "Variant:     $(if ($Offline) { 'offline WebView2 x64' } else { 'online WebView2 optional' })"
+if ($Offline) { Write-Host "WebView2:    $WebView2OfflineX64" }
 Write-Host "Output:      $Output"
 Write-Host "NSIS:        $Makensis"
 
-& $Makensis `
-    "/DPAYLOAD_X64=$PayloadX64" `
-    "/DPAYLOAD_X86=$PayloadX86" `
-    "/DOUT_FILE=$Output" `
-    "/DAPP_VERSION=$version" `
-    "/DICON_FILE=$icon" `
-    $script
+$defines = @(
+    "/DPAYLOAD_X64=$PayloadX64",
+    "/DPAYLOAD_X86=$PayloadX86",
+    "/DOUT_FILE=$Output",
+    "/DAPP_VERSION=$version",
+    "/DICON_FILE=$icon"
+)
+if ($Offline) {
+    $defines += "/DWEBVIEW2_OFFLINE_X64=$WebView2OfflineX64"
+}
+
+& $Makensis @defines $script
 
 if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
 if (-not (Test-Path $Output)) { throw "NSIS did not produce $Output" }

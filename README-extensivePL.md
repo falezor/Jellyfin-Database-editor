@@ -1,12 +1,13 @@
 # jf_browser — dokumentacja projektu
 
-Stan na 24 listopada 2026, **wersja 1.0.1** (lokalne repo git).
+Stan na 21 grudnia 2026, **wersja 1.0.2** (lokalne repo git).
 
-Program składa się z trzech plików, które muszą leżeć razem:
+Pliki programu:
 
 ```
 jf_browser.py   # logika i serwer (wejście)
 i18n.py         # tłumaczenia (pl, en, de, fr, es, ru, it, nl)
+win_elevation.py # jednorazowy pomocnik UAC dla Windows
 ui/index.html   # interfejs (HTML + CSS + JS)
 ```
 
@@ -39,11 +40,13 @@ sudo python3 jf_browser.py
 
 Bez uprawnień do bazy program startuje mimo to (ekran konfiguracji/„Nie wczytano bazy"), a uprawnienia można włączyć w UI hasłem sudo.
 
-**Platformy:** tryb ADMIN (sudo) dotyczy Linuksa i jest tam opcjonalny. **Windows** nie używa sudo — program działa od razu jako LIMITED, przycisk ADMIN jest wyłączony z podpowiedzią, a serwer odrzuca włączenie trybu (`400`). Uprawnienia wynikają z konta użytkownika; pliki w `ProgramData` mogą wymagać odpowiednich praw. **macOS** nie był testowany.
+**Platformy:** tryb ADMIN (sudo) dotyczy Linuksa i jest tam opcjonalny. **Windows** nie używa sudo — program działa jako LIMITED, a operacje wymagające administratora (usługa Jellyfina, zapis chronionej bazy, `.bak`) uruchamiają jednorazowy pomocnik przez UAC. Przycisk ADMIN pozostaje wyłączony; serwer nadal odrzuca `POST /api/priv {action:enable}`. **macOS** korzysta z WebKit. Wybierz obraz DMG lub instalator PKG odpowiedni dla procesora Apple lub Intel.
 
-**Windows — różnice:** systemowe okno wyboru pliku nie wymaga sudo (osobny proces Tk z ukrytą konsolą), „Wczytaj bazę z innej ścieżki" otwiera okno w aplikacji (Enter = OK, Esc = anuluj), a anulowanie wyboru pliku nie blokuje interfejsu. Domyślna propozycja ścieżki jest dobierana wg systemu (`C:\...` na Windows, `/...` na Linuksie), a nie z bieżącego wpisu. Ścieżka w formacie innego systemu (np. `/var/...` na Windows) jest odrzucana czytelnym komunikatem zamiast próby otwarcia ścieżki względnej; dotyczy to także `--db` — taka ścieżka jest pomijana i używana jest domyślna platformy. Komunikaty o braku bazy pokazują więc ścieżkę w formacie bieżącego systemu. Domyślne bazy: `%ProgramData%\Jellyfin\Server\data\jellyfin.db` i `%LOCALAPPDATA%\jellyfin\data\jellyfin.db`. Sterowanie usługą Jellyfina (`systemctl`) jest niedostępne — przyciski start/stop pozostają wyłączone.
+**Windows — różnice:** systemowe okno wyboru pliku nie wymaga sudo (osobny proces Tk z ukrytą konsolą), „Wczytaj bazę z innej ścieżki" otwiera okno w aplikacji (Enter = OK, Esc = anuluj), a anulowanie wyboru pliku nie blokuje interfejsu. Domyślna propozycja ścieżki jest dobierana wg systemu (`C:\...` na Windows, `/...` na Linuksie), a nie z bieżącego wpisu. Ścieżka w formacie innego systemu (np. `/var/...` na Windows) jest odrzucana czytelnym komunikatem zamiast próby otwarcia ścieżki względnej; dotyczy to także `--db` — taka ścieżka jest pomijana i używana jest domyślna platformy. Komunikaty o braku bazy pokazują więc ścieżkę w formacie bieżącego systemu. Domyślne bazy: `%ProgramData%\Jellyfin\Server\data\jellyfin.db` i `%LOCALAPPDATA%\jellyfin\data\jellyfin.db`. Sterowanie usługą Jellyfina działa przez usługę Windows (`JellyfinServer` lub wykryta usługa Jellyfin); przyciski start/stop używają pomocnika UAC, gdy użytkownik nie ma bezpośrednich uprawnień.
 
 **Windows EXE:** paczka `..._windows` otwiera interfejs w natywnym oknie WebView2, gdy runtime jest dostępny; bez WebView2/pywebview uruchamia przeglądarkę i małe okno sterowania. Zamknięcie okna zatrzymuje lokalny serwer.
+
+Gdy brakuje WebView2, instalator Windows pokazuje opcjonalne pole wyboru. Wariant online pobiera oficjalny bootstrapper Microsoftu bez otwierania konsoli. Strona instalacji pokazuje etapy pobierania, weryfikacji podpisu i instalacji. Wariant offline x64 zawiera Microsoft WebView2 Standalone Runtime i działa bez internetu. Gdy Runtime jest niedostępny, aplikacja korzysta z przeglądarki.
 
 ### Flagi
 
@@ -53,7 +56,7 @@ Bez uprawnień do bazy program startuje mimo to (ekran konfiguracji/„Nie wczyt
 | `--host` | `127.0.0.1` | adres serwera lokalnego; wartość spoza localhost wystawia panel na sieć i wypisuje ostrzeżenie |
 | `--port` | `8099` | port; zajęty → kolejne (do +9) |
 | `--no-browser` | wyłączone | nie otwieraj przeglądarki |
-| `--jf-service` | wykrywane | `systemd:nazwa` albo `docker:nazwa_kontenera` |
+| `--jf-service` | wykrywane | `systemd:nazwa`, `docker:nazwa_kontenera` albo `windows:JellyfinServer` |
 | `--jf-port` | z `network.xml` / 8096 | port HTTP Jellyfina, tylko ta sesja |
 | `--no-service-check` | wyłączone | nie blokuj Upload, gdy Jellyfin działa |
 
@@ -195,7 +198,7 @@ Trzystanowe istnienie pliku: `True` / `False` / `None` (brak uprawnień). `None`
 
 **Edycja wpisów:** dwuklik na wierszu listy lub dowolnym rekordzie w widoku serialu/drzewa otwiera edytor. Pola podstawowe: `Name`, `SortName`, `ProductionYear`, `IndexNumber`, `ParentIndexNumber`, `SeriesName`. Checkbox **Zaawansowane** odsłania `Path`, `Data` JSON, `ParentId`, `TopParentId`, `SeriesId`, `SeasonId`, `PrimaryVersionId` oraz `ForcedSortName`/`OriginalTitle`, jeśli te kolumny istnieją. `Data` musi być obiektem JSON; referencje hierarchii muszą istnieć, a `ParentId` nie może utworzyć cyklu. `Id` i `Type` pozostają tylko do odczytu. Wartości są walidowane i zapisywane w transakcji w kopii roboczej; każdy zmieniony wpis liczy się raz, a historia Uploadów zapisuje edycje osobno od usunięć. Zmiany zaawansowane mogą uszkodzić Jellyfin i mogą zostać nadpisane przy odświeżeniu metadanych — zrób kopię zapasową. Jeśli oryginał zmieni się przed Uploadem, program nie przemapuje edycji po cichu — trzeba wczytać bazę ponownie i powtórzyć edycję.
 
-**Połączenie:** status Jellyfina (zielony przy działającym), „Sprawdź ponownie", port, lista dysków (bez klikania/liczników), start/stop usługi, opcja **„Automatycznie zatrzymuj i uruchamiaj Jellyfin (bez potwierdzeń)”** i tryb ADMIN. Opcja pomija pytania stop/start przy Uploadzie, Przywracaniu, backupie oryginału i ręcznym przycisku **Stop**; sam stop nadal jest wykonywany. Przy każdym starcie Jellyfina — także z okna Połączenie — w pasku pojawia się na chwilę subtelny komunikat „Jellyfin za chwilę wystartuje…" (między tytułem a „Zaznacz problemy"), znikający po wykryciu działania.
+**Połączenie:** status Jellyfina (zielony przy działającym), „Sprawdź ponownie", port, lista dysków (bez klikania/liczników), start/stop usługi, opcja **„Automatycznie zatrzymuj i uruchamiaj Jellyfin (bez potwierdzeń)”** i tryb ADMIN. Opcja pomija pytania stop/start przy Uploadzie, Przywracaniu, backupie oryginału i ręcznym przycisku **Stop**; sam stop nadal jest wykonywany. Przy każdym starcie Jellyfina — także z okna Połączenie — w pasku pojawia się na chwilę subtelny komunikat „Jellyfin za chwilę wystartuje…" (między tytułem a „Zaznacz problemy"), znikający po wykryciu działania. Na Windows przyciski start/stop sterują wykrytą usługą Jellyfina i w razie potrzeby pokazują UAC. Upload, Przywracanie i backup oryginału mogą zatrzymać usługę, zrobić kopię, podmienić bazę i uruchomić usługę ponownie w jednej operacji UAC.
 
 **Historia:** dwie sekcje:
 - **automatyczne** — wpisy z Uploadów (wersja, data, `−N +M`, `⚠ brak pliku`), rozwijane szczegóły, **Restore**;
@@ -228,7 +231,7 @@ Limity: lista jest stronicowana po 2 000 (`Pokaż więcej` do końca wyników, A
 - **Prompt „usuń mimo to"** pojawia się tylko w dwóch miejscach: przy **Delete selected** i przed wygenerowaniem **SQL script manual** (anulowanie = brak operacji).
 - **„Zaznacz problemy"** domyślnie pomija wpisy z czerwonych dysków; checkbox „wszystkie dyski" zaznacza bez wyjątku.
 - Usuwane są tylko wiersze `BaseItems` (bez kaskady; tak jak ręczne `sqlite3`). Usunięcie serii nie usuwa sezonów/odcinków — użyć „Zaznacz wszystko" w jej drzewie. Sieroty w tabelach powiązanych można wyczyścić osobno w Ustawieniach (sekcja **Sieroty w tabelach powiązanych**, `UserData` jest pomijane; kolumny są pokazywane jako `tabela.kolumna`, a każdy wiersz tabeli liczy się raz). Puste wartości i pusty GUID nie są traktowane jako sieroty, a przed czyszczeniem pokazywane są przykładowe wiersze.
-- „SQL script manual" generuje `systemctl stop/start` albo `docker stop/start` (zależnie od wykrytej usługi), `sqlite3 … DELETE … IN (…)`, `SELECT changes(); COMMIT;`; na Windows są komentarze zamiast `sudo`/usługi systemd.
+- „SQL script manual" generuje `systemctl stop/start` albo `docker stop/start` (zależnie od wykrytej usługi), `sqlite3 … DELETE … IN (…)`, `SELECT changes(); COMMIT;`; na Windows używa `sc.exe stop/start`, gdy wykryta jest usługa Jellyfina, a w przeciwnym razie wstawia komentarze.
 
 ## 9. Upload
 
@@ -259,13 +262,13 @@ Serwer: odmowa dla bazy „z komputera" i bez zmian; blokada przy działającym 
 
 | Tryb | Opis |
 |---|---|
-| LIMITED | domyślny; brak odczytu chronionych folderów i start/stop |
+| LIMITED | domyślny; operacje administracyjne przez jednorazowy pomocnik UAC (Windows) albo po aktywacji sudo (Linux) |
 | ADMIN (sudo) | hasło sudo; sesja wygasa po 15 min bezczynności |
 | ADMIN (root) | program uruchomiony jako root |
 
-Hasło idzie tylko na stdin `sudo`, nie jest zapisywane. Dalej działa proces pomocniczy ze stałym zestawem operacji: `ping`, `stat`, `read`, `install`, `remove`, `svc` (systemd/Docker, nazwa walidowana). Wymaga systemowego `python3` (do zmiany przy pakowaniu AppImage).
+Hasło idzie tylko na stdin `sudo`, nie jest zapisywane. Dalej działa linuxowy proces pomocniczy ze stałym zestawem operacji: `ping`, `stat`, `read`, `install`, `remove`, `svc` (systemd/Docker, nazwa walidowana). Wymaga systemowego `python3` (do zmiany przy pakowaniu AppImage). Windows ma osobny, jednorazowy pomocnik UAC (`win_elevation.py`).
 
-Na **Windows** tryb ADMIN nie istnieje: `GET /api/priv` zwraca `platform:"windows"` i `mode:"limited"`, a `POST /api/priv {action:"enable"}` → `400` z komunikatem o braku sudo. Przycisk w UI jest wyłączony, a na ekranie „Nie wczytano bazy" ukryty. Plakietka w pasku pokazuje `USER` albo `ADMIN` na podstawie `IsUserAnAdmin()` (proces z podniesionymi uprawnieniami), a nie na podstawie sesji sudo.
+Na **Windows** tryb ADMIN (sudo) nie istnieje: `GET /api/priv` zwraca `platform:"windows"` i `mode:"limited"`, a `POST /api/priv {action:"enable"}` → `400`. Operacje administracyjne wykonuje jednorazowy pomocnik UAC (`win_elevation.py`), a nie stała sesja sudo. Przycisk w UI jest wyłączony, a na ekranie „Nie wczytano bazy" ukryty. Plakietka w pasku pokazuje `USER` albo `ADMIN` na podstawie `IsUserAnAdmin()` (proces z podniesionymi uprawnieniami).
 
 ## 13. API HTTP (lokalne)
 
@@ -348,7 +351,15 @@ Wykonane na kopii bazy użytkownika (2 tabele) oraz w przeglądarce (Chromium w 
 - **1.6.29:** backup przy Uploadzie z żywego pliku (kopia + `quick_check` na tymczasowym serwerze, 16 625 wpisów); brak tabel tymczasowych — biblioteki/filtry działają przez CTE/`IN`, testy typów/listy/problemów; cache `stat` (drugie sprawdzenie z pamięci, czyszczenie przy odświeżeniu); `limit` listy (5/50 wierszy) i „Pokaż więcej"; równoległy skan portów (20 portów × 0,2 s → 0,2 s); czyszczenie 35 sierot obrazów i powrót przez reload; usuwanie starych `jfdb_*` (24 h); skrypt SQL Docker/systemd; POST eksportu `.db`/`.sql.gz` (200, poprawne nazwy plików); docstring platform.
 - **1.6.30:** prawdziwa paginacja `limit`/`offset` bez sufitu 20 000; test na kopii z **46 625** wpisami — `offset=20000` i `offset=30000` zwracają dalsze pozycje „Over20k"; UI dokłada 5 → 10 wierszy; sortowanie problemów nadal skanuje wszystkie pasujące pozycje (może być wolniejsze na ogromnych bibliotekach).
 
-**Niesprawdzone:** prawdziwe `sudo`/`systemctl`/Docker w tej sesji, systemd automount, macOS, AppImage/EXE, wydajność na bardzo dużych bazach (>1 GB), miniatury z prawdziwych folderów w trybie ADMIN, realny skan portów na Linuksie (logika równoległa sprawdzona na makiecie).
+**Niesprawdzone:** prawdziwe `sudo`/`systemctl`/Docker w tej sesji, systemd automount, operacje administracyjne na macOS, wydajność na bardzo dużych bazach (>1 GB), miniatury z prawdziwych folderów w trybie ADMIN, realny skan portów na Linuksie (logika równoległa sprawdzona na makiecie). Sterowanie usługą i monity UAC sprawdzono w testowych wersjach Windows.
+
+### Zmiany w 1.0.2
+
+Prawy przycisk myszy i **Usuń** usuwają tytuł razem z jego pozycjami w drzewie z kopii roboczej. Foldery strukturalne, generowane widoki Jellyfina i rekord zastępczy UserData są ukryte w widokach edycji.
+
+Okno Połączenie pamięta ostatni potwierdzony port i ponawia sprawdzanie co około pięć sekund, dopóki jest otwarte, a Jellyfin nie odpowiada. Port można zmienić przyciskiem **Port…**.
+
+Edytor zapisuje wybrany motyw w ustawieniach. Domyślny jest Auto. Gdy brak WebView2 Runtime powoduje otwarcie przeglądarki przez launcher Windows, domyślny jest Dark.
 
 ## 17. Znane ograniczenia
 
@@ -361,20 +372,10 @@ Wykonane na kopii bazy użytkownika (2 tabele) oraz w przeglądarce (Chromium w 
 - W trybie LIMITED miniatury z chronionych folderów się nie wyświetlą.
 - Zwykła lista jest stronicowana (`limit`/`offset`), ale sortowanie „najpierw problemy" i „tylko problemy" pobiera wszystkie pasujące wiersze do analizy — przy bardzo dużych bibliotekach (setki tysięcy) może to być wolne.
 
-## 18. Plan dalszy
+## 18. Paczki i testy
 
-1. **AppImage / EXE:** PyInstaller + `appimagetool` (katalog `ui/` przez `--add-data`), tryb portable (`settings.json` obok programu), tkinter w paczce, **funkcje per platforma**:
-   - **Windows:** bez sudo/ADMIN (zrobione w 1.6.24), `os.startfile`/`webbrowser` zamiast `xdg-open`, usługa Jellyfina przez `sc.exe`/`net stop`, wybór pliku w tkinterze **w procesie lub wątku** (w zamrożonym EXE `sys.executable -c` nie uruchomi Pythona), ścieżki `%ProgramData%`/`%LOCALAPPDATA%`, ukryta konsola i ikona;
-   - **macOS (niezbadany):** `open` zamiast `xdg-open`, usługa przez `launchctl`, uprawnienia bez sudo (UI bez ADMIN);
-   - **Linux/AppImage:** helper ADMIN bez systemowego `python3` (re-exec binarki), `libfuse2`, `systemctl`/Docker, `xdg-open`.
-2. **Weryfikacja `sqlite3` CLI przy pakowaniu (AppImage / inne systemy):** sprawdzić, czy `sqlite3` jest zainstalowany; jeśli nie, przy pierwszym starcie pokazać okno kontrolne (folder `tmp/history`, `sqlite3`) z:
-   - ikoną/przyciskiem **„Zainstaluj sqlite3"** (instrukcja dla dystrybucji),
-   - wskazaniem **folderu, w którym leży `sqlite3`**, gdy nie zostanie wykryty automatycznie (zapis w ustawieniach),
-   - **postępem akcji** (instalacja/weryfikacja/import).
-   Import SQL działa też bez CLI (parser wbudowany), ale CLI jest szybszy dla dużych dumpów.
-3. **Instalator AppImage/EXE (później):** zachować tryb portable; instalator wykrywa ścieżkę, nadpisuje pliki programu, importuje setup ze starej wersji (`data_dir`, `jf_port`, `jf_service`, `history_max`, `disk_map`) i uwzględnia zmiany.
-4. Testy automatyczne w repo (`tests/`).
+Przenośne EXE i instalatory NSIS są opisane w [dokumentacji Windows](windows/README.md). AppImage pozostaje eksperymentalny. Testy automatyczne znajdują się w katalogu `tests/`.
 
 ## 19. Wersjonowanie
 
-Schemat **X.Y.Z**: `X` — główna linia / duża zmiana, `Y` — dodanie funkcji, `Z` — poprawka lub bardzo mała zmiana (np. `0.7.1`). Publiczna linia main używa **1.0.x** od 1.0.0; wcześniejsze 0.x.x i historyczne wydania rozwojowe 1.x pozostają w `Wersje.md`. Każda zmiana = nowy commit i **nowy tag** `vX.Y.Z` (tagi są niezmienne; commity nigdy nie są usuwane; dokumentacja bez osobnego tagu). Każda wersja ma też **release GitHub z ZIP-em**. ZIP release zawiera program, UI, README/licencję i changelogi; bez testowych baz, analizy i danych runtime. Paczkę buduje `python scripts/build_release.py vX.Y.Z`. Bieżące wydanie to `1.0.1`.
+Schemat **X.Y.Z**: `X` — główna linia / duża zmiana, `Y` — dodanie funkcji, `Z` — poprawka lub bardzo mała zmiana (np. `0.7.1`). Publiczna linia main używa **1.0.x** od 1.0.0; historia wydań znajduje się w `Wersje.md`. Każda zmiana = nowy commit i **nowy tag** `vX.Y.Z` (tagi są niezmienne; commity nigdy nie są usuwane; dokumentacja bez osobnego tagu). Każda wersja ma też **release GitHub z ZIP-em**. ZIP release zawiera program, UI, README/licencję i changelogi; bez testowych baz, analizy i danych runtime. Paczkę buduje `python scripts/build_release.py vX.Y.Z`. Bieżące wydanie to `1.0.2`.

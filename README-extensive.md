@@ -1,6 +1,6 @@
 # Jellyfin DB Editor — functional documentation
 
-**Version:** 1.0.1 (2026-11-24)
+**Version:** 1.0.2 (2026-12-21)
 This document describes the program from the user's point of view. It is updated with every release. Changelog: [`Versions.md`](Versions.md) (Polish source: [`Wersje.md`](Wersje.md)). Polish extensive documentation: [`README-extensivePL.md`](README-extensivePL.md).
 
 ---
@@ -62,10 +62,10 @@ Platform support:
 | Platform | Status | Notes |
 |---|---|---|
 | Linux | full | sudo, systemd/Docker, `/proc`, `/etc/fstab`, `lsblk` |
-| Windows | supported | no sudo/ADMIN; disks checked by path existence; file picker via tkinter |
-| macOS | untested | no `/proc`; sudo works like on Linux; systemd service control unavailable |
+| Windows | supported | no sudo; one-shot UAC helper for the Jellyfin service and protected writes; disks checked by path existence; file picker via tkinter |
+| macOS | DMG and PKG for Apple silicon and Intel | no `/proc`; sudo works like on Linux; systemd service control unavailable |
 
-On Windows the program does not require administrator rights. If the process/EXE is started elevated (UAC), the badge shows `ADMIN`; during a normal launch it shows `USER`.
+On Windows the program normally runs as the user. Operations that need administrator rights (starting/stopping the Jellyfin Windows service, replacing a protected database, removing protected `.bak` files) start a one-shot helper through UAC. If the whole process/EXE is started elevated, the badge shows `ADMIN`; during a normal launch it shows `USER`.
 
 ---
 
@@ -94,6 +94,13 @@ WebView2 window when the runtime is available; otherwise it opens the default
 browser and a small control window. Closing either window stops the local
 server. If the interface does not open automatically, use the address printed
 in the console/log.
+
+When WebView2 is missing, the Windows installer shows an optional checkbox. The
+online installer downloads the official Microsoft bootstrapper after
+confirmation and shows the download, verification and installation stages on the
+installation page. The x64 offline
+installer includes the Microsoft WebView2 Standalone Runtime and needs no
+internet. If the option is not selected, the app uses the browser fallback.
 
 ### Selecting a database
 
@@ -197,7 +204,7 @@ Double-click a list row or any record in the series/tree view to open the editor
 
 ### Connection
 
-Shows Jellyfin status, port, disk list, service start/stop buttons, ADMIN mode and the **Stop and start Jellyfin automatically** option. The option skips the stop/start confirmations during Upload, restore, original backup and the manual **Stop** button; the stop itself is still performed. On Windows, systemd service control is unavailable.
+Shows Jellyfin status, port, disk list, service start/stop buttons, ADMIN mode and the **Stop and start Jellyfin automatically** option. The option skips the stop/start confirmations during Upload, restore, original backup and the manual **Stop** button; the stop itself is still performed. On Windows the buttons control the detected Jellyfin Windows service and use a one-shot UAC helper when the user cannot control the service directly. Upload, Revert and original Backup can stop the service, create the backup, replace the database and start the service again in one UAC operation.
 
 ### History
 
@@ -298,7 +305,7 @@ Instead of clicking Delete, you can generate a script:
 - `sqlite3 … DELETE … IN (…)`,
 - `SELECT changes(); COMMIT;`.
 
-On Windows the script contains comments instead of `sudo`/systemd. The script can be copied or downloaded as `.sql`.
+On Windows the script uses `sc.exe stop/start` when a Jellyfin Windows service is detected; otherwise it contains comments instead of `sudo`/systemd. The script can be copied or downloaded as `.sql`.
 
 ---
 
@@ -338,15 +345,15 @@ Only one `.bak` is created per session (on the first Upload with backup enabled)
 
 | Mode | Meaning |
 |---|---|
-| **USER** / LIMITED | normal user; no access to protected folders or service start/stop |
+| **USER** / LIMITED | normal user; protected writes and service control trigger the Windows UAC helper (one prompt per operation) |
 | **SUDO** | active sudo session on Linux (macOS untested); expires after 15 minutes of inactivity |
 | **ADMIN** | elevated privileges (Windows UAC, macOS admin group) |
 | **ROOT** | program running as root |
 
 - On Linux, the sudo password is passed only on stdin and is never stored.
-- The helper process exposes only `ping`, `stat`, `read`, `install`, `remove` and `svc`.
-- On Windows there is no sudo mode; the badge shows `USER` or `ADMIN` based on `IsUserAnAdmin()`.
-- macOS is untested; root/admin-group/sudo detection is prepared.
+- The Linux helper process exposes only `ping`, `stat`, `read`, `install`, `remove` and `svc`. The Windows helper has its own fixed operation list (`win_elevation.py`).
+- On Windows there is no sudo mode. A one-shot helper (`win_elevation.py`) runs only the requested service/file operation through UAC and exits. The badge shows `USER` or `ADMIN` based on `IsUserAnAdmin()`.
+- macOS packages use WebKit. Install the app from a DMG or choose a destination in the PKG installer.
 
 ---
 
@@ -369,7 +376,7 @@ The SQL window also provides the manual cleanup script (section 9) with Copy and
 | `--host` | `127.0.0.1` | local server address; a non-loopback value exposes the panel on the network and prints a warning |
 | `--port` | `8099` | port; if busy → next one (up to +9) |
 | `--no-browser` | off | do not open the browser |
-| `--jf-service` | detected | `systemd:name` or `docker:container_name` |
+| `--jf-service` | detected | `systemd:name`, `docker:container_name` or `windows:JellyfinServer` |
 | `--jf-port` | from `network.xml` / 8096 | Jellyfin HTTP port, this session only |
 | `--no-service-check` | off | do not block Upload while Jellyfin is running |
 
@@ -432,6 +439,14 @@ The language can be changed in the top menu or on the “Database not loaded” 
 
 ---
 
+### Changes in 1.0.2
+
+Right-click a title and choose **Delete** to remove it and its displayed descendants from the working copy. Structural Jellyfin folders, generated views and the UserData placeholder are hidden from editing.
+
+Connection remembers the last confirmed port and retries about every five seconds while the window is open and Jellyfin is unavailable. Use **Port…** to change it.
+
+The chosen theme is saved with the editor settings. Auto is the default. The Windows launcher defaults to Dark when a missing WebView2 Runtime makes it open the browser.
+
 ## 16. Limitations and notes
 
 - The program does not automatically delete related rows; use the separate orphans section (it skips `UserData`, ignores empty/zero-GUID references and shows sample rows before cleaning).
@@ -441,20 +456,19 @@ The language can be changed in the top menu or on the “Database not loaded” 
 - SQL import without the `sqlite3` CLI uses the slower built-in parser.
 - In LIMITED mode, thumbnails from protected folders may not be displayed.
 - Problem sorting on very large libraries may be slower — it analyses all matching rows.
-- AppImage/EXE packaging is not ready yet; it is planned for `1.7.0`.
-- macOS and some service-control features have not been tested on a live system.
+- Windows portable and installer builds are described in [the Windows guide](windows/README.md). AppImage is experimental.
+- The DMG and PKG builds were tested on Apple silicon. Windows service control through UAC requires Jellyfin to run as a Windows service.
 
 ---
 
 ## 17. Development and versioning
 
-- Current version: **1.0.1**.
-- Version scheme: `X` - main line / major change, `Y` - new features, `Z` - bugfixes or very small changes. The public main line uses **1.0.x** from 1.0.0; earlier 0.x.x and historical 1.x development releases remain in [`Versions.md`](Versions.md). The current release is `1.0.1`.
+- Current version: **1.0.2**.
+- Version scheme: `X` - main line / major change, `Y` - new features, `Z` - bugfixes or very small changes. The public main line uses **1.0.x** from 1.0.0; see [`Versions.md`](Versions.md) for release history. The current release is `1.0.2`.
 - Every version has a `vX.Y.Z` tag and a GitHub release with a ZIP asset; changes are listed in [`Versions.md`](Versions.md).
 - Release ZIPs are lightweight: program, UI, README/license and changelogs; test databases, internal analysis and runtime data are excluded.
 - Build a release archive with `python scripts/build_release.py vX.Y.Z`.
 - This document is updated with every release.
-- Next steps: AppImage/EXE packaging and an installer.
 
 ---
 

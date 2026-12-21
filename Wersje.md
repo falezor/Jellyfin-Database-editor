@@ -2,6 +2,16 @@
 
 ## 1.0.x
 
+### 1.0.2 (2026-12-21)
+
+- **Usługi Windows i UAC.** Wykrytą usługę Jellyfin można uruchomić lub zatrzymać z okna Połączenie. Upload, Przywracanie i backup oryginału mogą wykonać operacje chronione po jednym monicie UAC. Upload pokazuje jedno potwierdzenie w aplikacji przed UAC.
+- **Połączenie.** Edytor pamięta ostatni potwierdzony port Jellyfina. Otwarte okno ponawia sprawdzanie w tle co około pięć sekund, aż Jellyfin odpowie. Okno wyboru portu otwiera przycisk **Port…**.
+- **Kopia robocza.** Menu pod prawym przyciskiem usuwa po potwierdzeniu tytuł razem z jego pozycjami w drzewie. Listy edycji i API chronią foldery strukturalne, generowane widoki i rekord zastępczy dla odłączonych danych UserData.
+- **Interfejs Windows.** Import pliku otwiera kopię do edycji i eksportu przez systemowy wybór pliku. Etykieta USER lub ADMIN jest widoczna od startu. Wybrany motyw zapisuje się między uruchomieniami. Domyślny jest Auto, a Dark obowiązuje, gdy launcher otwiera przeglądarkę z powodu braku WebView2 Runtime.
+- **Weryfikacja.** Przeszło 71 testów automatycznych. Wersje testowe sprawdzono ręcznie na Windows 10, Windows 11 i Windows Server.
+- **Instalatory Windows.** Oba instalatory reagują podczas opcjonalnej instalacji WebView2. Wersja online pobiera podpisany instalator bez otwierania konsoli. Wersja offline zawiera środowisko x64.
+- **Wydania desktopowe.** Na Linuksie oprócz pakietu Debiana dostępny jest AppImage x86_64. Na macOS można wybrać DMG lub PKG dla procesorów Apple lub Intel.
+
 ### 1.0.1 (2026-11-24)
 - **Widoczność backupów:** okno Historii pokazuje folder ręcznych kopii i folder kopii roboczych oraz przyciski otwierające je w menedżerze plików.
 - **Kopie robocze na liście:** kopie z przycisku **Backup kopii roboczej** dostają wpis w indeksie, są widoczne w **Ręcznych kopiach** i można je porównywać, przywracać oraz usuwać. Starsze nieindeksowane pliki są importowane automatycznie.

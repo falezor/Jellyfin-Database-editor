@@ -2,7 +2,7 @@
 
 A local viewer and cleaner for Jellyfin's `jellyfin.db`. It runs a small HTTP
 server on `127.0.0.1` and opens a native desktop window (WebView2 on Windows,
-GTK/WebKit in the `.deb`) or the default browser. The original database and
+GTK/WebKit on Linux, WKWebView on macOS) or the default browser. The original database and
 media files stay untouched until you explicitly use **Upload** or **Revert**.
 
 <img width="1649" height="898" alt="Jellyfin DB Editor main window" src="https://github.com/user-attachments/assets/d7cda185-fb97-42fd-a4cd-714484596766" />
@@ -11,27 +11,33 @@ media files stay untouched until you explicitly use **Upload** or **Revert**.
 
 ## Downloads
 
-Version **1.0.1**:
+Version **1.0.2**:
 
 | Package | Download |
 |---|---|
-| Windows installer (x86/x64) | [`jellyfin-db-editor_1.0.1_windows_x86_x64_setup.exe`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.1/jellyfin-db-editor_1.0.1_windows_x86_x64_setup.exe) |
-| Windows x64 portable | [`jellyfin-db-editor_1.0.1_windows_x64_portable.zip`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.1/jellyfin-db-editor_1.0.1_windows_x64_portable.zip) |
-| Linux `.deb` (standard Python) | [`jellyfin-db-editor_1.0.1.deb`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.1/jellyfin-db-editor_1.0.1.deb) |
-| Source archive | [`jellyfin-db-editor_1.0.1.zip`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.1/jellyfin-db-editor_1.0.1.zip) |
+| Windows online (x86/x64) | [`jellyfin-db-editor_1.0.2_windows_x86_x64_setup.exe`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/jellyfin-db-editor_1.0.2_windows_x86_x64_setup.exe) |
+| Windows offline (x64 WebView2) | [`jellyfin-db-editor_1.0.2_windows_x64_offline_setup.exe`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/jellyfin-db-editor_1.0.2_windows_x64_offline_setup.exe) |
+| Windows portable (x64) | [`jellyfin-db-editor_1.0.2_windows_x64_portable.zip`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/jellyfin-db-editor_1.0.2_windows_x64_portable.zip) |
+| Debian / Ubuntu | [`jellyfin-db-editor_1.0.2.deb`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/jellyfin-db-editor_1.0.2.deb) |
+| Linux AppImage (x86_64) | [`Jellyfin-DB-Editor-1.0.2-x86_64.AppImage`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/Jellyfin-DB-Editor-1.0.2-x86_64.AppImage) |
+| macOS Apple silicon (DMG) | [`Jellyfin-DB-Editor-1.0.2-macOS-arm64.dmg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/Jellyfin-DB-Editor-1.0.2-macOS-arm64.dmg) |
+| macOS Apple silicon (PKG) | [`Jellyfin-DB-Editor-1.0.2-macOS-arm64.pkg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/Jellyfin-DB-Editor-1.0.2-macOS-arm64.pkg) |
+| macOS Intel (DMG) | [`Jellyfin-DB-Editor-1.0.2-macOS-x86_64.dmg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/Jellyfin-DB-Editor-1.0.2-macOS-x86_64.dmg) |
+| macOS Intel (PKG) | [`Jellyfin-DB-Editor-1.0.2-macOS-x86_64.pkg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/Jellyfin-DB-Editor-1.0.2-macOS-x86_64.pkg) |
+| Python source | [`jellyfin-db-editor_1.0.2.zip`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/jellyfin-db-editor_1.0.2.zip) |
 
-The Windows installer selects the x64 or x86 payload automatically. It installs
-for all users in `Program Files` and creates a Start Menu shortcut. The
-installer is unsigned, so Windows SmartScreen may warn on first launch.
+Both Windows installers offer optional WebView2 setup and install the editor
+for all users. The online version downloads the runtime from Microsoft. The
+offline version includes the x64 runtime. Windows and macOS packages are unsigned.
 
 ## Platform support
 
 | Platform | Status |
 |---|---|
 | **Windows 10/11 x64** | **Supported** — native WebView2 window or browser fallback |
-| **Linux** | **Supported** — standard-Python `.deb` with GTK/WebKit, or run the source with a browser |
+| **Linux** | **Supported** — Debian package or x86_64 AppImage with GTK/WebKit, or run the source with a browser |
 | **Windows 32-bit** | **Pending** — the combined installer contains an x86 payload, but full 32-bit Windows validation is still pending |
-| **macOS** | **Pending** |
+| **macOS** | Apple silicon and Intel packages. DMG and PKG tested on Apple silicon. |
 | **Headless server / remote UI** | **Pending** — the current interface is local-desktop oriented; remote/headless access is planned separately |
 
 ## Features
@@ -48,7 +54,7 @@ installer is unsigned, so Windows SmartScreen may warn on first launch.
 - stop Jellyfin automatically before Upload/Restore/original backup, with an optional no-confirmation mode,
 - import/export SQL, export the full database as `.db`, and generate a manual SQL cleanup script,
 - **Compare** tab: compare databases and changes; field-level differences, JSON diff and instance warnings,
-- **8 interface languages**, portable configuration, native window on Windows/Linux and browser fallback.
+- **8 interface languages**, portable configuration, native window on Windows, Linux and macOS, with browser fallback.
 
 Screenshots:
 
@@ -98,9 +104,22 @@ The application stores user data outside `Program Files`.
 ### Linux `.deb`
 
 ```bash
-sudo apt install ./jellyfin-db-editor_1.0.1.deb
+sudo apt install ./jellyfin-db-editor_1.0.2.deb
 jellyfin-db-editor
 ```
+
+### Linux AppImage
+
+```bash
+chmod +x Jellyfin-DB-Editor-1.0.2-x86_64.AppImage
+./Jellyfin-DB-Editor-1.0.2-x86_64.AppImage
+```
+
+### macOS
+
+Choose **arm64** for Apple silicon or **x86_64** for Intel. Open the DMG and
+drag Jellyfin DB Editor to Applications, or use the PKG installer to choose
+an installation destination.
 
 ### From source
 

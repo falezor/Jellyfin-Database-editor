@@ -12,7 +12,8 @@ import time
 import zipfile
 
 GIT = 'git'
-TOP_FILES = ('.gitattributes', '.gitignore', 'LICENSE', 'jf_browser.py', 'i18n.py')
+TOP_FILES = ('.gitattributes', '.gitignore', 'LICENSE', 'jf_browser.py', 'i18n.py',
+             'win_elevation.py')
 
 
 def included(path):

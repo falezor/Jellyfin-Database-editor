@@ -108,7 +108,7 @@ def ensure_icon() -> Path | None:
 
 def collect_datas() -> list[str]:
     docs = ("README.md", "README-extensive.md", "README-extensivePL.md",
-            "LICENSE", "versions.md", "wersje.md")
+            "LICENSE", "Versions.md", "Wersje.md")
     data = [f"{ROOT / 'ui' / 'index.html'};ui"]
     data += [f"{ROOT / name};." for name in docs]
     return data
@@ -133,7 +133,7 @@ def write_manifest(folder: Path) -> None:
 def copy_docs(folder: Path) -> None:
     """Keep the program documents at the package root (installer + users)."""
     for name in ("LICENSE", "README.md", "README-extensive.md",
-                 "README-extensivePL.md", "versions.md", "wersje.md"):
+                 "README-extensivePL.md", "Versions.md", "Wersje.md"):
         source = ROOT / name
         if source.is_file():
             shutil.copy2(source, folder / name)
@@ -296,6 +296,8 @@ def main() -> int:
         "--distpath", str(DIST),
         "--workpath", str(BUILD),
         "--specpath", str(WIN),
+        "--hidden-import", "win_elevation",
+        "--hidden-import", "winreg",
     ]
     for item in collect_datas():
         cmd += ["--add-data", item]

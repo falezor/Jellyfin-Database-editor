@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """
 jf_browser.py - przeglądarka i czyszczarka jellyfin.db (tylko filmy i seriale).
 
@@ -17,10 +17,11 @@ Pliki mediów nigdy nie są ruszane.
 
 Platformy:
   * Linux: pełne wsparcie (sudo, systemd/Docker, /proc, fstab, lsblk).
-  * Windows: bez sudo/ADMIN — program działa na uprawnieniach użytkownika; systemctl/lsblk
-    nie są używane, dyski są sprawdzane tylko przez istnienie ścieżek, ścieżki mają format C:\\...;
-    wybór pliku działa przez tkinter, a UAC jest wykrywany przez IsUserAnAdmin().
-  * macOS: nieprzetestowany — brak /proc (tylko brak folderu), sudo działa jak na Linuksie,
+  * Windows: program działa na uprawnieniach użytkownika; operacje wymagające administratora
+    (usługa Jellyfina, zapis chronionej bazy, .bak) uruchamiają jednorazowy pomocnik przez UAC
+    (win_elevation.py). systemctl/lsblk nie są używane, ścieżki mają format C:\\...,
+    wybór pliku działa przez tkinter.
+  * macOS: brak /proc (tylko brak folderu), sudo działa jak na Linuksie,
     sterowanie usługą systemd jest niedostępne.
 """
 import argparse
@@ -51,13 +52,28 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-APP_VERSION = '1.0.1'
+try:
+    import win_elevation as welev
+except Exception:  # pragma: no cover - only used on Windows
+    welev = None
+
+APP_VERSION = '1.0.2'
 
 IMG_TYPES = {0: 'Primary', 1: 'Art', 2: 'Backdrop', 3: 'Banner', 4: 'Logo', 5: 'Thumb',
              6: 'Disc', 7: 'Box', 8: 'Screenshot', 9: 'Menu', 10: 'Chapter',
              11: 'BoxRear', 12: 'Profile'}
 
-LIB_TYPE = "Type LIKE '%.CollectionFolder'"   # biblioteka = wiersz CollectionFolder
+LIB_TYPE = "COALESCE(Type, '') LIKE '%.CollectionFolder' OR COALESCE(Type, '') = 'CollectionFolder'"
+# Specialized folders, generated views and the detached UserData record belong to Jellyfin.
+INTERNAL_VIEWS_PATH = '%metadatapath%/views'
+USER_DATA_PLACEHOLDER_ID = '00000000-0000-0000-0000-000000000001'
+USER_DATA_PLACEHOLDER_COMPACT_ID = USER_DATA_PLACEHOLDER_ID.replace('-', '')
+SYSTEM_ITEM = (
+    "(LOWER(COALESCE(Type, '')) LIKE '%_folder' AND LOWER(COALESCE(Type, '')) NOT LIKE '%.folder') "
+    "OR LOWER(COALESCE(Type, '')) IN ('userview', 'placeholder') OR LOWER(COALESCE(Type, '')) LIKE '%.userview' "
+    f"OR COALESCE(Id, '') IN ('{USER_DATA_PLACEHOLDER_ID}', '{USER_DATA_PLACEHOLDER_COMPACT_ID}') "
+    f"OR (LOWER(REPLACE(COALESCE(Path, ''), CHAR(92), '/')) || '/') GLOB '{INTERNAL_VIEWS_PATH}/*'"
+)
 
 STAT_CACHE = {}      # ścieżka -> (czas sprawdzenia, istnieje True/False/None)
 STAT_TTL = 8.0
@@ -337,6 +353,9 @@ def read_network_xml():
     if src and STATE.get('kind') == 'path':
         cands.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(src))), 'config', 'network.xml'))
     cands += ['/etc/jellyfin/network.xml', '/var/lib/jellyfin/config/network.xml']
+    if os.name == 'nt':
+        program_data = os.environ.get('ProgramData') or r'C:\ProgramData'
+        cands.append(os.path.join(program_data, 'Jellyfin', 'Server', 'config', 'network.xml'))
     for pth in cands:
         try:
             root = ET.parse(pth).getroot()
@@ -351,7 +370,7 @@ def read_network_xml():
 
 
 def jf_probe(port, base='', timeout=1.0, host='127.0.0.1'):
-    """('jellyfin', info) | ('refused', None) | ('timeout', None) | ('other', opis)."""
+    """Rozróżnia odpowiedź HTTP od braku połączenia lub przerwanego żądania."""
     conn = http.client.HTTPConnection(host, port, timeout=timeout)
     try:
         conn.request('GET', base + '/System/Info/Public', headers={'Accept': 'application/json'})
@@ -362,7 +381,7 @@ def jf_probe(port, base='', timeout=1.0, host='127.0.0.1'):
     except (socket.timeout, TimeoutError):
         return 'timeout', None
     except (OSError, http.client.HTTPException):
-        return 'other', 'brak poprawnej odpowiedzi HTTP'
+        return 'unavailable', None
     finally:
         conn.close()
     try:
@@ -375,18 +394,23 @@ def jf_probe(port, base='', timeout=1.0, host='127.0.0.1'):
 
 
 def jf_detect(only_port=None):
-    """Kolejność: port wpisany > zapisany w ustawieniach > network.xml > 8096."""
+    """Kolejność: port podany jawnie > network.xml > ostatnio wykryty > 8096."""
     nx = read_network_xml()
     xml_base = nx[1] if nx else ''
+    configured = CFG.get('jf_port_override') or SETTINGS.get('jf_port')
     cands = []
     if only_port:
         cands.append((only_port, tr('src_manual')))
-    elif SETTINGS.get('jf_port'):
-        cands.append((int(SETTINGS['jf_port']), tr('src_saved')))
+    elif configured:
+        cands.append((int(configured), tr('src_saved')))
     else:
         if nx:
             cands.append((nx[0], 'network.xml'))
+        last_port = SETTINGS.get('jf_last_port')
+        if type(last_port) is int and 1 <= last_port <= 65535:
+            cands.append((last_port, tr('src_detected')))
         cands.append((8096, tr('src_default')))
+    primary_port, primary_source = cands[0]
     seen, wrong = set(), None
     for port, source in cands:
         if port in seen:
@@ -394,14 +418,15 @@ def jf_detect(only_port=None):
         seen.add(port)
         st, data = jf_probe(port, xml_base)
         if st == 'jellyfin':
-            remember_jf_version(data)
+            remember_jf_server(data, port if only_port is None else None)
             return {'state': 'running', 'port': port, 'source': source, 'info': data, 'detail': ''}
-        if st == 'other' and wrong is None:
-            wrong = (port, source, data)
-    if wrong:
-        return {'state': 'wrong', 'port': wrong[0], 'source': wrong[1], 'info': None, 'detail': wrong[2]}
-    port, source = cands[0]
-    return {'state': 'off', 'port': port, 'source': source, 'info': None, 'detail': ''}
+        if st == 'other' and port == primary_port:
+            wrong = data
+    if wrong is not None:
+        service = win_service_status() if only_port is None else None
+        if not service or not (service['stopped'] or service['stop_pending']):
+            return {'state': 'wrong', 'port': primary_port, 'source': primary_source, 'info': None, 'detail': wrong}
+    return {'state': 'off', 'port': primary_port, 'source': primary_source, 'info': None, 'detail': ''}
 
 
 def ensure_jf_stopped():
@@ -454,10 +479,16 @@ def jf_scan():
     return None
 
 
-def remember_jf_version(info):
+def remember_jf_server(info, port=None):
     v = str((info or {}).get('Version') or '').strip()
+    changed = False
     if v and SETTINGS.get('jf_version') != v:
         SETTINGS['jf_version'] = v
+        changed = True
+    if port is not None and SETTINGS.get('jf_last_port') != port:
+        SETTINGS['jf_last_port'] = port
+        changed = True
+    if changed:
         try:
             save_settings()
         except OSError:
@@ -469,7 +500,7 @@ def api_jellyfin(body):
     if action == 'scan':
         r = jf_scan()
         if r:
-            remember_jf_version(r[1])
+            remember_jf_server(r[1])
         return {'found': r[0] if r else None, 'info': r[1] if r else None}
     try:
         port = int(body.get('port'))
@@ -478,15 +509,13 @@ def api_jellyfin(body):
     if not 1 <= port <= 65535:
         raise ValueError(tr('e_port_range'))
     if action == 'test':
-        res = jf_detect(port)
-        remember_jf_version(res.get('info'))
-        return res
+        return jf_detect(port)
     if action == 'save':
+        CFG.pop('jf_port_override', None)
         SETTINGS['jf_port'] = port
         persisted = save_settings()
         res = jf_detect(port)
         JF.update(res)
-        remember_jf_version(res.get('info'))
         return dict(res, persisted=persisted)
     raise ValueError(tr('e_unknown_action'))
 
@@ -549,6 +578,8 @@ def svc_cmd(kind, name, act):
             return ['docker', 'inspect', '-f', '{{.State.Running}}', name]
         if name:
             return ['docker', act, name]
+    if kind == 'windows' and name and act in ('start', 'stop', 'is-active'):
+        return ['sc.exe', 'query' if act == 'is-active' else act, name]
     return None
 """
 exec(_SHARED_SRC)
@@ -797,6 +828,8 @@ def priv_state():
     return {'mode': mode, 'platform': platform, 'label': priv_label(platform, mode),
             'sudo': False if platform == 'windows' else sudo_available(),
             'nopasswd': False if platform == 'windows' or mode != 'limited' else (priv_nopasswd() if sudo_available() else False),
+            'helper': win_helper_available() if platform == 'windows' else False,
+            'elevated': bool(IS_WIN_ADMIN) if platform == 'windows' else False,
             'can_write_db': can_write,
             'idle_left': max(0, int(IDLE_LIMIT - (time.time() - PRIV['last']))) if mode == 'admin' else None,
             'unreadable': STATE.get('unreadable', 0)}
@@ -811,6 +844,100 @@ def api_priv(body):
     else:
         raise ValueError(tr('e_unknown_action'))
     return priv_state()
+
+
+# ---------- Windows: jednorazowy pomocnik UAC (odpowiednik sudo dla wybranych operacji) ----------
+
+def win_helper_available():
+    return bool(os.name == 'nt' and welev is not None)
+
+
+def run_elevated_helper(request_path, result_path):
+    if welev is None:
+        return 2
+    return welev.run_helper(request_path, result_path)
+
+
+def win_app_command():
+    """Polecenie uruchamiajace ten sam program (dev: python + skrypt, EXE: exe)."""
+    if getattr(sys, 'frozen', False):
+        return [sys.executable]
+    return [sys.executable, os.path.abspath(__file__)]
+
+
+def win_elevate(request, timeout=300):
+    """Uruchamia pomocnika przez UAC. Zwraca wynik z polami ok/error/cancelled."""
+    if not win_helper_available():
+        return {'ok': False, 'error': tr('e_win_unavailable')}
+    try:
+        return welev.elevate(request, win_app_command(), timeout=timeout)
+    except Exception as exc:
+        return {'ok': False, 'error': tr('e_win_helper', err=str(exc))}
+
+
+def win_service_status(sv=None):
+    if not win_helper_available():
+        return None
+    sv = sv or svc_detect()
+    if sv.get('kind') != 'windows' or not sv.get('name'):
+        return None
+    return welev.service_query(sv['name'])
+
+
+def win_service_running(sv=None):
+    st = win_service_status(sv)
+    return bool(st and (st.get('running') or st.get('start_pending')))
+
+
+def win_write_context(manage_service):
+    """(usluga, czy usluga dziala i ma byc zatrzymana przez helper)."""
+    if not win_helper_available():
+        return None, False
+    sv = svc_detect()
+    if sv.get('kind') != 'windows':
+        return sv, False
+    running = win_service_running(sv)
+    return sv, bool(manage_service and running)
+
+
+def win_service_name(sv):
+    return sv['name'] if sv and sv.get('kind') == 'windows' and sv.get('name') else ''
+
+
+def win_install_database(src, dst, backup=False, restart=True, service=None, bak_keep=10):
+    req = {'op': 'install_db', 'src': src, 'dst': dst, 'backup': bool(backup),
+           'restart': bool(restart), 'service': service or '', 'bak_keep': bak_keep}
+    res = win_elevate(req, timeout=600)
+    if not res.get('ok'):
+        if res.get('cancelled'):
+            raise RuntimeError(tr('e_win_cancelled'))
+        err = res.get('error') or tr('e_win_helper_failed')
+        raise RuntimeError(tr('e_win_service', err=err))
+    return res
+
+
+def win_backup_database(src, dst, restart=True, service=None):
+    req = {'op': 'backup_db', 'src': src, 'dst': dst, 'restart': bool(restart),
+           'service': service or ''}
+    res = win_elevate(req, timeout=600)
+    if not res.get('ok'):
+        if res.get('cancelled'):
+            raise RuntimeError(tr('e_win_cancelled'))
+        err = res.get('error') or tr('e_win_helper_failed')
+        raise RuntimeError(tr('e_win_backup', err=err))
+    return res
+
+
+def win_remove_file(path):
+    """Usuwa chroniony plik (.bak / -wal / -shm) przez UAC."""
+    if not win_helper_available():
+        return False
+    res = win_elevate({'op': 'remove_file', 'path': path}, timeout=120)
+    if not res.get('ok'):
+        if res.get('cancelled'):
+            raise RuntimeError(tr('e_win_cancelled'))
+        raise RuntimeError(res.get('error') or tr('e_remove_admin'))
+    return True
 
 
 # ---------- dostęp do plików: bezpośrednio albo przez proces ADMIN ----------
@@ -877,6 +1004,13 @@ def copy_from_protected(src, dst):
     except PermissionError:
         if IS_ROOT:
             raise
+        if os.name == 'nt' and win_helper_available():
+            res = win_elevate({'op': 'copy_file', 'src': src, 'dst': dst}, timeout=300)
+            if not res.get('ok'):
+                if res.get('cancelled'):
+                    raise RuntimeError(tr('e_win_cancelled'))
+                raise RuntimeError(res.get('error') or tr('e_read_failed'))
+            return
         if not priv_alive():
             raise NeedAdmin(tr('e_no_access', src=src))
     r = priv_call({'op': 'read', 'src': src, 'dst': dst})
@@ -906,6 +1040,13 @@ def install_file(tmp_src, dst, st):
                 os.remove(tmp)
             except OSError:
                 pass
+    if os.name == 'nt' and win_helper_available():
+        res = win_elevate({'op': 'install_file', 'src': tmp_src, 'dst': dst}, timeout=600)
+        if not res.get('ok'):
+            if res.get('cancelled'):
+                raise RuntimeError(tr('e_win_cancelled'))
+            raise RuntimeError(res.get('error') or tr('e_write_failed'))
+        return
     if not priv_alive():
         raise NeedAdmin(tr('e_write_admin'))
     r = priv_call({'op': 'install', 'src': tmp_src, 'dst': dst, 'mode': st['mode'], 'uid': st['u'], 'gid': st['g']})
@@ -924,7 +1065,7 @@ def free_backup_name(src):
     return backup
 
 
-def remove_file(path):
+def remove_file(path, elevate=True):
     try:
         os.remove(path)
         return
@@ -932,6 +1073,9 @@ def remove_file(path):
         return
     except PermissionError:
         pass
+    if elevate and os.name == 'nt' and win_helper_available():
+        win_remove_file(path)
+        return
     if not priv_alive():
         raise NeedAdmin(tr('e_remove_admin'))
     r = priv_call({'op': 'remove', 'path': path})
@@ -975,8 +1119,16 @@ def svc_detect(force=False):
     spec = SETTINGS.get('jf_service') or ''
     if ':' in spec:
         kind, name = spec.split(':', 1)
-        if svc_cmd(kind, name, 'is-active'):
+        if kind == 'windows':
+            if (win_helper_available() and welev.service_is_jellyfin(name)
+                    and welev.service_query(name)):
+                found = {'kind': kind, 'name': name, 'source': tr('src_settings')}
+        elif svc_cmd(kind, name, 'is-active'):
             found = {'kind': kind, 'name': name, 'source': tr('src_settings')}
+    if not found['kind'] and os.name == 'nt' and win_helper_available():
+        name = welev.find_jellyfin_service()
+        if name:
+            found = {'kind': 'windows', 'name': name, 'source': tr('src_detected')}
     if not found['kind'] and shutil.which('systemctl'):
         try:
             if subprocess.run(['systemctl', 'cat', 'jellyfin.service'], stdout=subprocess.DEVNULL,
@@ -1007,6 +1159,24 @@ def svc_detect(force=False):
 
 
 def run_svc(sv, action):
+    if sv['kind'] == 'windows':
+        if not win_helper_available():
+            raise RuntimeError(tr('e_win_unavailable'))
+        name = sv['name']
+        if not welev.service_is_jellyfin(name):
+            raise RuntimeError(tr('e_no_service'))
+        ok, err = welev.service_control(name, action)
+        if not ok and err == 5:
+            res = win_elevate({'op': 'service_' + action, 'service': name}, timeout=180)
+            if not res.get('ok'):
+                if res.get('cancelled'):
+                    raise RuntimeError(tr('e_win_cancelled'))
+                raise RuntimeError(tr('e_service_failed',
+                                      out=res.get('error') or tr('e_win_helper_failed')))
+            return
+        if not ok:
+            raise RuntimeError(tr('e_service_failed', out=welev.error_text(err)))
+        return
     cmd = svc_cmd(sv['kind'], sv['name'], action)
     if not cmd:
         raise ValueError(tr('e_service_denied'))
@@ -1034,9 +1204,9 @@ def api_service(body):
         raise ValueError(tr('e_unknown_action'))
     sv = svc_detect(True)
     if not sv['kind']:
-        raise ValueError(tr('e_no_service'))
+        raise ValueError(tr('e_no_service_windows' if os.name == 'nt' else 'e_no_service'))
     run_svc(sv, action)
-    deadline = time.time() + (60 if action == 'start' else 30)
+    deadline = time.time() + (120 if action == 'start' else 30)
     res = jf_detect()
     while time.time() < deadline:
         res = jf_detect()
@@ -1532,7 +1702,7 @@ def libraries():
     if STATE['libs'] is not None:
         return STATE['libs']
     cfs = q(f"SELECT Id, Name, Path, Data FROM BaseItems WHERE {LIB_TYPE} ORDER BY Name COLLATE NOCASE")
-    phys = q("SELECT Id, Path FROM BaseItems WHERE TopParentId = Id")  # korzenie: foldery fizyczne
+    phys = q(f"SELECT Id, Path FROM BaseItems WHERE TopParentId = Id AND NOT ({SYSTEM_ITEM})")
     by_norm = {norm(r['Id']): r['Id'] for r in phys}
     by_path = {}
     for r in phys:
@@ -1604,6 +1774,13 @@ def get_problems():
     status_of = {r['Id']: r['Status'] for r in roots}
 
     def add(r, reason):
+        kind = short(r['Type']).lower()
+        path = (r['Path'] or '').replace('\\', '/').lower()
+        if (kind == 'userview' or (r['Type'] or '').lower() == 'placeholder'
+                or r['Id'] in (USER_DATA_PLACEHOLDER_ID, USER_DATA_PLACEHOLDER_COMPACT_ID)
+                or (kind.endswith('folder') and kind != 'folder')
+                or (path + '/').startswith(INTERNAL_VIEWS_PATH + '/')):
+            return
         e = items.setdefault(r['Id'], dict(r, reasons=[]))
         if reason not in e['reasons']:
             e['reasons'].append(reason)
@@ -1614,7 +1791,7 @@ def get_problems():
             ph, pa = ids_in(orph)
             for r in q(f"SELECT {cols} FROM BaseItems WHERE TopParentId IN {ph}", pa):
                 add(r, 'r_orphan')
-    cand = [r for r in q(f"SELECT {cols} FROM BaseItems WHERE {scope} AND Path IS NOT NULL AND Path != ''",
+    cand = [r for r in q(f"SELECT {cols} FROM BaseItems WHERE {scope} AND NOT ({SYSTEM_ITEM}) AND Path IS NOT NULL AND Path != ''",
                          scope_args)
             if real_path(r['Path'])]
     ex = exists_map([r['Path'] for r in cand])
@@ -1861,13 +2038,14 @@ def api_types():
         cte, cte_args = libfolders_cte(libs)
         cnt = ({r['LibId']: r['n'] for r in q(
             cte + "SELECT f.LibId, COUNT(*) AS n FROM BaseItems b JOIN _libfolders f ON f.FolderId = b.ParentId "
-                  "GROUP BY f.LibId", cte_args)} if cte else {})
+                  f"WHERE NOT ({SYSTEM_ITEM}) GROUP BY f.LibId", cte_args)} if cte else {})
         items = [{'key': 'lib:' + l['Id'], 'label': l['Name'] or l['Id'], 'n': cnt.get(l['Id'], 0)}
                  for l in libs]
         roots = STATE['roots']
         ph, pa = ids_in([r['Id'] for r in roots])
         kids = {r['ParentId']: r['n'] for r in q(
-            f"SELECT ParentId, COUNT(*) AS n FROM BaseItems WHERE ParentId IN {ph} GROUP BY ParentId", pa)}
+            f"SELECT ParentId, COUNT(*) AS n FROM BaseItems WHERE ParentId IN {ph} "
+            f"AND NOT ({SYSTEM_ITEM}) GROUP BY ParentId", pa)}
         bad = [r for r in roots if r['Kind'] == 'lib' and r['Status'] not in ('ok', 'unknown')]
         orph = [r for r in roots if r['Kind'] == 'orph']
         if bad:
@@ -1882,7 +2060,7 @@ def api_types():
                 items.append({'key': 'root:' + r['Id'], 'n': kids.get(r['Id'], 0),
                               'label': tr('cat_root_orph', path=r['Path'], status=status_long(r['Status']))})
         return {'mode': 'library', 'items': items}
-    rows = q('SELECT Type, COUNT(*) AS n FROM BaseItems GROUP BY Type ORDER BY n DESC')
+    rows = q(f'SELECT Type, COUNT(*) AS n FROM BaseItems WHERE NOT ({SYSTEM_ITEM}) GROUP BY Type ORDER BY n DESC')
     return {'mode': 'type',
             'items': [{'key': 'type:' + r['Type'], 'label': short(r['Type']), 'n': r['n']} for r in rows]}
 
@@ -1902,7 +2080,7 @@ def api_list(params):
         offset = 0
     offset = max(0, offset)
     libs = libraries()
-    where, args = [], []
+    where, args = [f'NOT ({SYSTEM_ITEM})'], []
     if t.startswith('lib:'):
         lib = next((l for l in libs if l['Id'] == t[4:]), None) if t[4:] else None
         ph, pa = ids_in(lib['folders'] if lib else [])
@@ -1965,17 +2143,18 @@ def api_list(params):
 
 def api_tree(params):
     root_id = params.get('id', [''])[0]
-    root = q('SELECT * FROM BaseItems WHERE Id = ?', (root_id,))
+    root = q(f'SELECT Id FROM BaseItems WHERE Id = ? AND NOT ({SYSTEM_ITEM})', (root_id,))
     if not root:
         return []
     cols = 'Id, Name, Type, Path, ParentId, TopParentId, SeriesId, IndexNumber, ParentIndexNumber, ProductionYear, Size'
-    desc = q(f'''WITH RECURSIVE t(Id) AS (
+    desc = q(f'''WITH RECURSIVE t(DescendantId) AS (
                    SELECT Id FROM BaseItems WHERE Id = ?
                    UNION
-                   SELECT b.Id FROM BaseItems b JOIN t ON b.ParentId = t.Id)
-                 SELECT {cols} FROM BaseItems WHERE Id IN (SELECT Id FROM t)''', (root_id,))
+                   SELECT b.Id FROM BaseItems b JOIN t ON b.ParentId = t.DescendantId WHERE NOT ({SYSTEM_ITEM}))
+                 SELECT {cols} FROM BaseItems WHERE Id IN (SELECT DescendantId FROM t)''', (root_id,))
     in_tree = {r['Id'] for r in desc}
-    extra = q(f'SELECT {cols} FROM BaseItems WHERE (SeriesId = ? OR SeasonId = ?)', (root_id, root_id))
+    extra = q(f'SELECT {cols} FROM BaseItems WHERE (SeriesId = ? OR SeasonId = ?) AND NOT ({SYSTEM_ITEM})',
+              (root_id, root_id))
     extra = [r for r in extra if r['Id'] not in in_tree]
     for r in extra:
         r['extra'] = True
@@ -2033,7 +2212,11 @@ def api_delete(ids, force=False):
         try:
             for i in range(0, len(ids), 500):
                 part = ids[i:i + 500]
-                cur = con.execute(f'DELETE FROM BaseItems WHERE Id IN ({",".join("?" * len(part))})', part)
+                placeholders = ','.join('?' for _ in part)
+                if con.execute(f'SELECT 1 FROM BaseItems WHERE Id IN ({placeholders}) AND ({SYSTEM_ITEM})',
+                               part).fetchone():
+                    raise ValueError(tr('e_system_record'))
+                cur = con.execute(f'DELETE FROM BaseItems WHERE Id IN ({placeholders})', part)
                 deleted += cur.rowcount
             con.execute('COMMIT')
         except Exception:
@@ -2204,6 +2387,8 @@ def api_edit(body):
         values.append(value)
     with LOCK:
         con = STATE['con']
+        if con.execute(f'SELECT 1 FROM BaseItems WHERE Id=? AND ({SYSTEM_ITEM})', (rid,)).fetchone():
+            raise ValueError(tr('e_system_record'))
         if advanced:
             au, av = _advanced_updates(con, rid, fields, _base_item_columns(con))
             updates += au
@@ -2283,17 +2468,19 @@ class DbError(ValueError):
         self.kw = kw
 
 
-def api_upload(do_backup, ver='', force_schema=False):
+def api_upload(do_backup, ver='', force_schema=False, manage_service=False):
     ver = str(ver or last_known_jf_version() or '').strip()
     if STATE['kind'] == 'upload':
         raise ValueError(tr('e_upload_mode'))
     src = STATE['src']
     if STATE['dirty'] == 0:
         raise ValueError(tr('e_no_changes'))
-    ensure_jf_stopped()
+    win_svc, win_managed = win_write_context(manage_service)
+    if not win_managed:
+        ensure_jf_stopped()
     folder = os.path.dirname(os.path.abspath(src))
     writable = IS_ROOT or (os.access(src, os.W_OK) and os.access(folder, os.W_OK))
-    if not writable and not priv_alive():
+    if not writable and not priv_alive() and not win_helper_available():
         raise NeedAdmin(tr('e_write_src', src=src))
     rebased = None
     if STATE['sig'] is None or file_sig(src) != STATE['sig']:
@@ -2308,8 +2495,12 @@ def api_upload(do_backup, ver='', force_schema=False):
     hist = None
     try:
         backup = None
+        restart_ok = None
+        restart_error = ''
         sig_live = file_sig(src)
-        if do_backup and not STATE.get('session_bak'):
+        use_helper = bool(os.name == 'nt' and win_helper_available()
+                          and (win_managed or not writable))
+        if not use_helper and do_backup and not STATE.get('session_bak'):
             backup = free_backup_name(src)
             tb = os.path.join(scratch, 'backup.db')
             live = os.path.join(scratch, 'live.db')
@@ -2337,11 +2528,23 @@ def api_upload(do_backup, ver='', force_schema=False):
         missing = schema_missing(STATE['orig'], tn)
         if missing and not force_schema:
             raise SchemaWarning(tr('e_schema_blocked', tables=', '.join(missing)), missing)
-        if file_sig(src) != sig_live:
+        if use_helper:
+            helper_res = win_install_database(
+                tn, src, backup=bool(do_backup and not STATE.get('session_bak')),
+                restart=True, service=win_service_name(win_svc),
+                bak_keep=bak_keep_limit())
+            backup = helper_res.get('backup') or backup
+            if backup:
+                STATE['session_bak'] = backup
+                STATE['bak_prompt'] = bak_prompt_state(src)
+            restart_ok = helper_res.get('restart_ok')
+            restart_error = helper_res.get('restart_error') or ''
+        if not use_helper and file_sig(src) != sig_live:
             raise RuntimeError(tr('e_changing'))  # Jellyfin zdążył zapisać bazę przed podmianą
-        install_file(tn, src, st)          # atomowa podmiana (zapis obok + rename)
-        for suf in ('-wal', '-shm'):       # stare pliki WAL/SHM oryginału nie mogą zostać przy nowej bazie
-            remove_file(src + suf)
+        if not use_helper:
+            install_file(tn, src, st)          # atomowa podmiana (zapis obok + rename)
+            for suf in ('-wal', '-shm'):       # stare pliki WAL/SHM oryginału nie mogą zostać przy nowej bazie
+                remove_file(src + suf)
         try:
             hist = history_add(ver, tn)
         except (OSError, sqlite3.Error):
@@ -2351,7 +2554,10 @@ def api_upload(do_backup, ver='', force_schema=False):
     sent = STATE['dirty']
     with LOCK:
         open_copy(src)
-    return {'sent': sent, 'backup': backup, 'rebased': rebased, 'history': hist['id'] if hist else None}
+    return {'sent': sent, 'backup': backup, 'rebased': rebased,
+            'history': hist['id'] if hist else None,
+            'managed': bool(win_managed), 'restart_ok': restart_ok,
+            'restart_error': restart_error}
 
 
 # ---------- historia uploadów ----------
@@ -2995,7 +3201,7 @@ def bak_prompt_state(db_path):
     return {'count': len(files), 'limit': keep, 'src': os.path.abspath(db_path)}
 
 
-def prune_bak_files(db_path, details=False):
+def prune_bak_files(db_path, details=False, elevate=False):
     """Opcjonalnie zostawia N najnowszych plików <baza>-*.bak; ręcznych kopii nie rusza."""
     result = {'removed': 0, 'failed': 0}
     keep = bak_keep_limit()
@@ -3005,14 +3211,41 @@ def prune_bak_files(db_path, details=False):
     current = STATE.get('session_bak') or ''
     current_key = os.path.normcase(os.path.abspath(current)) if current else ''
     keep_others = max(0, keep - (1 if current and os.path.isfile(current) else 0))
+    to_remove = []
     for _, path in files:
         if current_key and os.path.normcase(os.path.abspath(path)) == current_key:
             continue
         if keep_others > 0:
             keep_others -= 1
             continue
+        to_remove.append(path)
+    if not to_remove:
+        return result if details else 0
+    if elevate and os.name == 'nt' and win_helper_available():
+        denied = 0
+        for path in to_remove:
+            try:
+                os.remove(path)
+                result['removed'] += 1
+            except FileNotFoundError:
+                pass
+            except PermissionError:
+                denied += 1
+            except OSError:
+                result['failed'] += 1
+        if not denied:
+            return result if details else result['removed']
+        res = win_elevate({'op': 'prune_baks', 'db': os.path.abspath(db_path),
+                           'keep': keep, 'current': current}, timeout=300)
+        if not res.get('ok'):
+            if res.get('cancelled'):
+                raise RuntimeError(tr('e_win_cancelled'))
+            raise RuntimeError(res.get('error') or tr('e_remove_admin'))
+        result['removed'] += int(res.get('removed') or 0)
+        return result if details else result['removed']
+    for path in to_remove:
         try:
-            remove_file(path)
+            remove_file(path, elevate=elevate)
             result['removed'] += 1
         except NeedAdmin:
             result['failed'] += 1
@@ -3159,6 +3392,12 @@ def change_data_dir(path, force=False):
 
 def api_settings(body):
     body = body or {}
+    if 'theme' in body:
+        theme = body['theme']
+        if theme not in ('auto', 'light', 'dark'):
+            raise ValueError(tr('e_unknown_action'))
+        SETTINGS['theme'] = theme
+        return {'ok': True, 'persisted': save_settings()}
     if 'service_auto' in body:
         SETTINGS['service_auto'] = bool(body.get('service_auto'))
         persisted = save_settings()
@@ -3180,6 +3419,8 @@ def api_settings(body):
             if not 0 <= n <= 1000000:
                 raise ValueError(tr('e_history_size'))
             SETTINGS['history_max_size_mb'] = n
+        old_bak_keep = bak_keep_limit()
+        bak_changed = False
         if 'bak_keep' in body:
             try:
                 n = int(body['bak_keep'])
@@ -3187,13 +3428,14 @@ def api_settings(body):
                 raise ValueError(tr('e_bak_keep'))
             if not 0 <= n <= 10:
                 raise ValueError(tr('e_bak_keep'))
+            bak_changed = n != old_bak_keep
             SETTINGS['bak_keep'] = n
         persisted = save_settings()
         if 'history_max' in body or 'history_max_size_mb' in body:
             history_prune()
         cleanup = {'removed': 0, 'failed': 0}
-        if 'bak_keep' in body:
-            cleanup = prune_bak_files(STATE.get('src'), details=True)
+        if bak_changed:
+            cleanup = prune_bak_files(STATE.get('src'), details=True, elevate=True)
             STATE['bak_cleanup'] = cleanup
             STATE['bak_prompt'] = None
         return {'ok': True, 'persisted': persisted, 'history_max': history_limit(),
@@ -3211,7 +3453,7 @@ def api_bak(body):
         STATE['bak_prompt'] = None
         return {'ok': True}
     if action == 'cleanup':
-        cleanup = prune_bak_files(STATE.get('src'), details=True)
+        cleanup = prune_bak_files(STATE.get('src'), details=True, elevate=True)
         if cleanup.get('need_admin') and not (IS_ROOT or priv_alive()):
             raise NeedAdmin(tr('e_remove_admin'))
         STATE['bak_cleanup'] = cleanup
@@ -3423,7 +3665,8 @@ def api_backup(body):
         raise ValueError(tr('e_no_db'))
     body = body or {}
     working = bool(body.get('working'))
-    if not working and STATE.get('kind') != 'upload':
+    win_svc, win_managed = win_write_context(bool(body.get('manage_service')))
+    if not working and STATE.get('kind') != 'upload' and not win_managed:
         ensure_jf_stopped()
     ver = str(body.get('ver') or last_known_jf_version() or '').strip()
     stamp = time.strftime('%Y-%m-%d_%H-%M-%S')
@@ -3438,6 +3681,26 @@ def api_backup(body):
         n += 1
         path = os.path.join(folder, f'jellyfin-{stamp}-{n}.db')
         rid = f'{base_rid}-{n}'
+    if not working and win_managed:
+        src = STATE.get('src')
+        if STATE.get('kind') == 'path' and src and os.path.exists(src):
+            try:
+                job_set('backup', 0, 1)
+                res = win_backup_database(src, path, restart=True, service=win_svc['name'])
+            except Exception:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+                raise
+            job_set('done', 1, 1)
+            rec = {'id': rid, 'ts': time.strftime('%Y-%m-%d %H:%M:%S'),
+                   'ver': ver, 'source': 'original',
+                   'size': os.path.getsize(path), 'file': os.path.basename(path)}
+            backups_save([rec] + existing)
+            return {'ok': True, 'path': path, 'dir': folder, 'managed': True,
+                    'restart_ok': res.get('restart_ok'),
+                    'restart_error': res.get('restart_error') or '', **rec}
     if working:
         with LOCK:
             job_set('backup', 0, 1)
@@ -3554,8 +3817,10 @@ def api_backups_post(body):
         path = backup_record_path(rec)
         if not path or not os.path.exists(path):
             raise ValueError(tr('e_backup_file_missing'))
-        backup = revert_database(path, bool(body.get('force_schema')), bool(body.get('backup')))
-        return {'ok': True, 'id': rid, 'backup': backup}
+        backup, meta = revert_database(path, bool(body.get('force_schema')),
+                                       bool(body.get('backup')),
+                                       bool(body.get('manage_service')))
+        return {'ok': True, 'id': rid, 'backup': backup, **meta}
     raise ValueError(tr('e_unknown_action'))
 
 
@@ -3570,17 +3835,19 @@ def api_job():
     return STATE.get('job') or {}
 
 
-def revert_database(source, force_schema=False, make_backup=False):
+def revert_database(source, force_schema=False, make_backup=False, manage_service=False):
     """Podmienia oryginalną bazę plikiem źródłowym (historia lub ręczna kopia)."""
     if STATE['kind'] == 'upload':
         raise ValueError(tr('e_upload_mode'))
     src = STATE['src']
     if STATE['con'] is None or not STATE.get('orig') or not src:
         raise ValueError(tr('e_no_db'))
-    ensure_jf_stopped()
+    win_svc, win_managed = win_write_context(manage_service)
+    if not win_managed:
+        ensure_jf_stopped()
     folder = os.path.dirname(os.path.abspath(src))
     writable = IS_ROOT or (os.access(src, os.W_OK) and os.access(folder, os.W_OK))
-    if not writable and not priv_alive():
+    if not writable and not priv_alive() and not win_helper_available():
         raise NeedAdmin(tr('e_write_src', src=src))
     st = fs_stat_many([src])[0]
     if not st['e']:
@@ -3600,20 +3867,33 @@ def revert_database(source, force_schema=False, make_backup=False):
 
     scratch = tempfile.mkdtemp(prefix='jfup_', dir=work_tmp())
     backup = None
+    restart_ok = None
+    restart_error = ''
+    use_helper = bool(os.name == 'nt' and win_helper_available()
+                      and (win_managed or not writable))
     try:
-        if make_backup:
-            backup = free_backup_name(src)
-            tb = os.path.join(scratch, 'backup.db')
-            copy_from_protected(src, tb)
-            install_file(tb, backup, st)
-        install_file(source, src, st)      # atomowa podmiana (zapis obok + rename)
-        for suf in ('-wal', '-shm'):       # stare pliki WAL/SHM nie mogą zostać przy nowej bazie
-            remove_file(src + suf)
+        if use_helper:
+            helper_res = win_install_database(
+                source, src, backup=bool(make_backup), restart=True,
+                service=win_service_name(win_svc), bak_keep=bak_keep_limit())
+            backup = helper_res.get('backup')
+            restart_ok = helper_res.get('restart_ok')
+            restart_error = helper_res.get('restart_error') or ''
+        else:
+            if make_backup:
+                backup = free_backup_name(src)
+                tb = os.path.join(scratch, 'backup.db')
+                copy_from_protected(src, tb)
+                install_file(tb, backup, st)
+            install_file(source, src, st)      # atomowa podmiana (zapis obok + rename)
+            for suf in ('-wal', '-shm'):       # stare pliki WAL/SHM nie mogą zostać przy nowej bazie
+                remove_file(src + suf)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     with LOCK:
         open_copy(src)
-    return backup
+    return backup, {'managed': bool(win_managed), 'restart_ok': restart_ok,
+                    'restart_error': restart_error}
 
 
 def api_revert(body):
@@ -3626,8 +3906,10 @@ def api_revert(body):
     hist = history_file(rec)
     if not os.path.exists(hist):
         raise ValueError(tr('e_history_file_missing'))
-    backup = revert_database(hist, bool(body.get('force_schema')), bool(body.get('backup')))
-    return {'ok': True, 'id': rid, 'backup': backup}
+    backup, meta = revert_database(hist, bool(body.get('force_schema')),
+                                   bool(body.get('backup')),
+                                   bool(body.get('manage_service')))
+    return {'ok': True, 'id': rid, 'backup': backup, **meta}
 
 
 def sql_job(phase=None, done=None, total=None, msg=None):
@@ -3893,7 +4175,7 @@ def api_pick_path():
     return {'path': os.path.abspath(path)}
 
 
-def api_open(path):
+def api_open(path, copy_only=False):
     path = os.path.expanduser((path or '').strip())
     if not path:
         raise ValueError(tr('e_empty_path'))
@@ -3902,7 +4184,12 @@ def api_open(path):
     inf = fs_stat_many([path])[0]
     if inf['e'] is False or (inf['e'] and inf['d']):
         raise ValueError(tr('e_file_notfound', path=path))
-    open_copy(os.path.abspath(path))     # brak uprawnień -> NeedAdmin
+    path = os.path.abspath(path)
+    if copy_only:
+        open_copy(path, 'upload', os.path.basename(path))
+        STATE['src'] = STATE['orig']
+    else:
+        open_copy(path)     # brak uprawnień -> NeedAdmin
     return {'ok': True, 'src': STATE['src']}
 
 
@@ -3996,7 +4283,14 @@ def host_ok(value):
 
 
 def page_html():
-    return (html_template().replace('__TOKEN__', CFG['token'])
+    theme = SETTINGS.get('theme')
+    platform = platform_name()
+    mode = 'limited' if platform == 'windows' else priv_mode()
+    label = priv_label(platform, mode)
+    return (html_template().replace('__SAVED_THEME__', theme if theme in ('auto', 'light', 'dark') else '')
+                .replace('__PRIV_CLASS__', label)
+                .replace('__PRIV_LABEL__', label.upper())
+                .replace('__TOKEN__', CFG['token'])
                 .replace('__I18N__', json.dumps(TEXT, ensure_ascii=False))
                 .replace('__LANGS__', json.dumps(list(LANGS)))
                 .replace('__LANGNAMES__', json.dumps(LANG_NAMES, ensure_ascii=False))
@@ -4090,7 +4384,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(api_edit(body))
             elif u.path == '/api/upload':
                 self.send_json(api_upload(bool(body.get('backup')), str(body.get('ver') or ''),
-                                          bool(body.get('force_schema'))))
+                                          bool(body.get('force_schema')),
+                                          bool(body.get('manage_service'))))
             elif u.path == '/api/jellyfin':
                 self.send_json(api_jellyfin(body))
             elif u.path == '/api/priv':
@@ -4099,7 +4394,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(api_service(body))
             elif u.path == '/api/open':
                 with LOCK:
-                    self.send_json(api_open(body.get('path')))
+                    self.send_json(api_open(body.get('path'), body.get('copy_only') is True))
             elif u.path == '/api/pick':
                 with LOCK:
                     self.send_json(api_pick())
@@ -4202,13 +4497,17 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path == '/api/jellyfin':
                 if p.get('refresh') or JF['state'] == 'unknown':
                     JF.update(jf_detect())
-                remember_jf_version(JF.get('info'))
                 self.send_json(JF)
             elif u.path == '/api/priv':
                 self.send_json(priv_state())
             elif u.path == '/api/service':
                 sv = svc_detect()
-                self.send_json({'kind': sv['kind'], 'name': sv['name'], 'source': sv['source']})
+                out = {'kind': sv['kind'], 'name': sv['name'], 'source': sv['source']}
+                if sv['kind'] == 'windows' and win_helper_available():
+                    st = win_service_status(sv)
+                    out['running'] = bool(st and (st.get('running') or st.get('start_pending')))
+                    out['state'] = st.get('state') if st else None
+                self.send_json(out)
             elif u.path == '/api/export':
                 serve_export(self)
             elif u.path == '/api/export-sql':
@@ -4524,6 +4823,8 @@ def _on_signal(signum, frame):
 def main():
     setup_streams()
     ap = argparse.ArgumentParser()
+    ap.add_argument('--elevated-helper', nargs=2, metavar=('REQUEST', 'RESULT'),
+                    help=argparse.SUPPRESS)
     ap.add_argument('--pick-dialog', choices=('db', 'dir'), help=argparse.SUPPRESS)
     ap.add_argument('--db', default=None,
                     help='ścieżka bazy (domyślnie: zapisana w configu lub automatycznie wykryta)')
@@ -4535,6 +4836,8 @@ def main():
     ap.add_argument('--no-service-check', action='store_true',
                     help='nie blokuj Upload, gdy Jellyfin działa')
     a = ap.parse_args()
+    if a.elevated_helper:
+        return run_elevated_helper(a.elevated_helper[0], a.elevated_helper[1])
     if a.pick_dialog:
         return run_pick_dialog(a.pick_dialog)
     try:
@@ -4559,7 +4862,7 @@ def main():
     history_prune()
     history_verify()
     if a.jf_port:
-        SETTINGS['jf_port'] = a.jf_port  # tylko na tę sesję, bez zapisu
+        CFG['jf_port_override'] = a.jf_port
     if a.jf_service:
         SETTINGS['jf_service'] = a.jf_service
     db_path = resolve_db_path(a.db)

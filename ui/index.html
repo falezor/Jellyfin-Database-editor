@@ -2,10 +2,17 @@
 <html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Jellyfin DB Editor</title>
 <script>
 try{
-  var _theme=localStorage.getItem('jfb_theme')||'auto';
-  if(_theme!=='light'&&_theme!=='dark')_theme='auto';
+  var _theme='__SAVED_THEME__';
+  if(!_theme){try{_theme=localStorage.getItem('jfb_theme')}catch(e){}}
   var _sys='';
-  try{var _st=new URLSearchParams(location.search).get('system_theme');if(_st==='dark'||_st==='light')_sys=_st}catch(e){}
+  var _default='auto';
+  try{
+    var _params=new URLSearchParams(location.search);
+    var _st=_params.get('system_theme');
+    if(_st==='dark'||_st==='light')_sys=_st;
+    if(_params.get('default_theme')==='dark')_default='dark';
+  }catch(e){}
+  if(_theme!=='light'&&_theme!=='dark'&&_theme!=='auto')_theme=_default;
   document.documentElement.setAttribute('data-theme',_theme);
   document.documentElement.setAttribute('data-system-theme',_sys);
   document.documentElement.style.colorScheme=_theme==='dark'?'dark':_theme==='light'?'light':(_sys||'light dark');
@@ -43,10 +50,9 @@ body{margin:0;font:14px system-ui,sans-serif;display:flex;flex-direction:column;
 #loadmore{margin:6px 8px;padding:5px 8px;font-size:12px;border:1px solid var(--b);background:transparent;color:inherit;border-radius:4px;cursor:pointer}
 #loadmore:hover{background:rgba(128,128,128,.18)}
 #topmode{font-size:10px;letter-spacing:.6px;line-height:15px;padding:0 6px;border-radius:8px;border:1px solid currentColor;opacity:.9;white-space:nowrap;cursor:default}
-#topmode.user{color:#78909c}
-#topmode.admin{color:#1565c0;background:rgba(21,101,192,.12)}
+#topmode.user{color:CanvasText}
 #topmode.sudo{color:#8e24aa;background:rgba(142,36,170,.12)}
-#topmode.root{color:#c62828;background:rgba(198,40,40,.12)}
+#topmode.admin,#topmode.root{color:#c62828;background:rgba(198,40,40,.12)}
 #split{flex:none;width:6px;cursor:col-resize;background:transparent;position:relative}
 #split:hover{background:rgba(128,128,128,.25)}
 #splitcol{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:13px;height:30px;padding:0;border:1px solid var(--b);border-radius:3px;background:Canvas;color:inherit;cursor:pointer;font-size:9px;line-height:1;z-index:2;opacity:.55}
@@ -59,6 +65,9 @@ body.leftcollapsed #splitcol{opacity:.85}
 #langmenu.open{display:block}
 #langmenu button{display:block;width:100%;text-align:left;padding:7px 10px;border-radius:4px}
 #langmenu button.on{background:rgba(21,101,192,.18);color:var(--accent);font-weight:600}
+#itemmenu{position:fixed;z-index:40;padding:4px;background:Canvas;color:CanvasText;border:1px solid var(--b);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+#itemmenu button{width:100%;padding:6px 22px 6px 8px;text-align:left;font:inherit;color:inherit;background:transparent;border:0;border-radius:4px;cursor:pointer}
+#itemmenu button:hover,#itemmenu button:focus-visible{background:rgba(128,128,128,.18)}
 #main{display:flex;flex:1;min-height:0}
 #left{width:360px;min-width:240px;max-width:70vw;overflow:hidden;border-right:1px solid var(--b);display:flex;flex-direction:column}
 #left .top{padding:8px;display:flex;flex-direction:column;gap:6px}
@@ -261,7 +270,7 @@ details>summary{cursor:pointer;font-weight:500;padding:3px 0}
   </div>
   <button id="m_setup" data-i18n-title="menu_setup_tip" title="Setup">🛠</button>
   <span id="topright">
-    <span id="topmode" style="display:none"></span>
+    <span id="topmode" class="__PRIV_CLASS__">__PRIV_LABEL__</span>
     <span id="langnow"></span>
     <span id="version">__VERSION__</span>
   </span>
@@ -428,6 +437,7 @@ details>summary{cursor:pointer;font-weight:500;padding:3px 0}
     <label class="svcauto"><input type="checkbox" id="svcauto"> <span data-i18n="svc_auto_label">Automatycznie zatrzymuj i uruchamiaj Jellyfin</span></label>
     <span class="dstat svcautonote" style="font-size:11px" data-i18n="svc_auto_note">Bez potwierdzeń przy Uploadzie, przywracaniu i backupie oryginału.</span>
     <div class="row2"><button id="modebtn">🔒 LIMITED</button></div>
+    <span id="winuacnote" class="dstat svcautonote" style="display:none;font-size:11px" data-i18n="win_uac_note">Operacje administracyjne uruchomią monit UAC.</span>
     <span id="privhint" style="display:none"></span>
   </div>
 </div></div>
@@ -462,6 +472,7 @@ details>summary{cursor:pointer;font-weight:500;padding:3px 0}
   <p id="atext"></p>
   <div class="mbtns" id="abtns"></div>
 </div></div>
+<div id="itemmenu" role="menu" hidden><button type="button" role="menuitem" id="itemdelete" data-i18n="delete_item">Usuń</button></div>
 <div id="editmodal"><div class="mbox editbox">
   <h3 id="etitle"></h3>
   <div id="efields"></div>
@@ -515,11 +526,19 @@ function applyTheme(theme,save=true){
 }
 let sel=new Set(), rows=[], src='', view=null, lastInfo=null, nodbSkipped=false, listLimit=2000, listOffset=0, orphTotal=0, orphData=null, listClickTimer=null, editId=null;
 let jfLast=null, svcInfo=null, priv={mode:'limited'}, svcAutoBusy=false;
+let jfRequest=null, jfRetry=null;
 let disksData=[], mountsData=[], diskSel=null;
 let busyN=0;
 function busyStart(){busyN++;const b=$('#busy');if(b)b.classList.add('on')}
 function busyEnd(){busyN=Math.max(0,busyN-1);if(!busyN){const b=$('#busy');if(b)b.classList.remove('on')}}
-const j=async u=>{busyStart();try{const r=await fetch(u,{headers:{'X-Lang':LANG}});if(!r.ok)throw new Error(await r.text());return r.json()}finally{busyEnd()}};
+const j=async (u,background=false)=>{
+  if(!background)busyStart();
+  try{
+    const r=await fetch(u,{headers:{'X-Lang':LANG}});
+    if(!r.ok)throw new Error(await r.text());
+    return r.json();
+  }finally{if(!background)busyEnd()}
+};
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
 function zoom(url){$('#zoom img').src=url;$('#zoom').style.display='flex'}
 $('#zoom').onclick=()=>$('#zoom').style.display='none';
@@ -591,8 +610,17 @@ async function setLang(l){
 }
 $('#m_lang').onclick=e=>{e.stopPropagation();$('#langmenu').classList.toggle('open');renderLangMenu()};
 document.addEventListener('click',()=>$('#langmenu').classList.remove('open'));
-function openWin(id){$(id).style.display='flex'}
-function closeWin(id){$(id).style.display='none'}
+function openWin(id){
+  $(id).style.display='flex';
+  if(id==='#win_conn')refreshJf(true,true);
+}
+function closeWin(id){
+  $(id).style.display='none';
+  if(id==='#win_conn'){
+    clearTimeout(jfRetry);
+    jfRetry=null;
+  }
+}
 function anyWinOpen(){
   for(const id of ['#inputmodal','#pwmodal','#amodal','#editmodal','#modal','#win_settings','#win_conn']) if($(id).style.display==='flex') return id;
   return null;
@@ -681,6 +709,7 @@ document.querySelectorAll('.win').forEach(w=>{
 });
 document.addEventListener('keydown',e=>{
   if(e.key!=='Escape')return;
+  if(!$('#itemmenu').hidden){closeItemMenu(true);return}
   const top=anyWinOpen();
   if(top==='#inputmodal')closeInput(null);
   else if(top==='#pwmodal')closePw(false);
@@ -742,6 +771,12 @@ async function loadList(keep, more){
       it.classList.add('on');
       openEdit(r);
     };
+    it.tabIndex=0;
+    it.onkeydown=ev=>{
+      if(ev.key==='Enter'){ev.preventDefault();it.click()}
+      if(ev.key==='ContextMenu'||(ev.shiftKey&&ev.key==='F10'))openItemMenu(ev,r);
+    };
+    it.oncontextmenu=ev=>openItemMenu(ev,r);
     box.append(it);
   });
   listOffset+=d.length;
@@ -753,6 +788,35 @@ async function openTree(r){
   view={kind:'tree',item:r}; $('#title').textContent=r.Name; sel.clear(); updCnt(); closeWin('#win_sql');
   rows=await j('/api/tree?id='+encodeURIComponent(r.Id)); renderTree();
 }
+let itemMenuTarget=null;
+function openItemMenu(event,item){
+  event.preventDefault();
+  if(listClickTimer){clearTimeout(listClickTimer);listClickTimer=null}
+  itemMenuTarget=event.currentTarget;
+  const menu=$('#itemmenu');
+  const button=$('#itemdelete');
+  button.onclick=()=>{
+    closeItemMenu();
+    deleteTree(item.Id);
+  };
+  menu.hidden=false;
+  const row=itemMenuTarget.getBoundingClientRect();
+  const fromKeyboard=!event.clientX&&!event.clientY;
+  const x=fromKeyboard?row.left:event.clientX;
+  const y=fromKeyboard?row.bottom:event.clientY;
+  menu.style.left=Math.max(0,Math.min(x,innerWidth-menu.offsetWidth))+'px';
+  menu.style.top=Math.max(0,Math.min(y,innerHeight-menu.offsetHeight))+'px';
+  button.focus({preventScroll:true});
+}
+function closeItemMenu(restoreFocus=false){
+  $('#itemmenu').hidden=true;
+  if(restoreFocus&&itemMenuTarget)itemMenuTarget.focus({preventScroll:true});
+  itemMenuTarget=null;
+}
+document.addEventListener('pointerdown',e=>{if(!$('#itemmenu').contains(e.target))closeItemMenu()});
+document.addEventListener('focusin',e=>{if(!$('#itemmenu').contains(e.target))closeItemMenu()});
+window.addEventListener('scroll',()=>closeItemMenu(),true);
+window.addEventListener('resize',()=>closeItemMenu());
 async function openEdit(r){
   editId=r.Id;
   const box=$('#efields'); box.innerHTML='';
@@ -963,52 +1027,107 @@ async function reopenView(){
     if(c.length) await openTree(view.item); else {rows=[];$('#tree').innerHTML='';$('#title').textContent=t('deleted_view');view=null}
   }
 }
+let deletingItems=false;
+async function deleteItems(ids,items){
+  if(!ids.length||deletingItems)return;
+  deletingItems=true;
+  try{
+    const buttons=[{label:t('cancel'),value:'cancel'},{label:t('delete_item'),value:'delete',primary:true}];
+    const title=t('delete_item');
+    const risk=riskyItems(items);
+    if(risk&&await askModal({title,text:t('force_prompt',{disks:risk.join('\n')}),buttons})!=='delete')return;
+    const names=items.slice(0,8).map(r=>'• '+(r.Name||'?')+' ['+r.short+']').join('\n');
+    const text=t('del_confirm',{n:ids.length,names:names+(ids.length>8?'\n'+t('del_more',{n:ids.length-8}):'')});
+    if(await askModal({title,text,buttons})!=='delete')return;
+    $('#del').disabled=true;
+    $('#del').classList.add('working');
+    const {ok,t:r}=await post('/api/delete',{ids,force:!!risk});
+    if(!ok){showHint(t('del_failed',{err:r.error||'error'}),10000);return}
+    sel.clear();
+    await refreshStatus();await loadTypes();await loadList(true);await reopenView();
+  }finally{
+    deletingItems=false;
+    $('#del').classList.remove('working');
+    updCnt();
+  }
+}
+async function deleteTree(id){
+  if(deletingItems)return;
+  let items;
+  try{
+    await refreshDisks(true);
+    items=await j('/api/tree?id='+encodeURIComponent(id));
+  }catch(e){showHint(t('conn_error',{err:e}),10000);return}
+  if(!items.length){showHint(t('e_item_missing'),8000);return}
+  await deleteItems(items.map(r=>r.Id),items);
+}
 $('#del').onclick=async()=>{
-  const ids=[...sel]; if(!ids.length)return;
-  const names=rows.filter(r=>sel.has(r.Id)).slice(0,8).map(r=>'• '+(r.Name||'?')+' ['+r.short+']').join('\n');
+  const ids=[...sel];
+  if(!ids.length||deletingItems)return;
+  const items=rows.filter(r=>sel.has(r.Id));
   await refreshDisks();
-  const risk=riskySel();
-  if(risk&&!confirm(t('force_prompt',{disks:risk.join('\n')})))return;
-  if(!confirm(t('del_confirm',{n:ids.length,names:names+(ids.length>8?'\n'+t('del_more',{n:ids.length-8}):'')})))return;
-  $('#del').disabled=true; $('#del').classList.add('working');
-  const {ok,t:r}=await post('/api/delete',{ids,force:!!risk});
-  $('#del').classList.remove('working');
-  if(!ok){alert(t('del_failed',{err:r.error||'error'}));updCnt();return}
-  sel.clear();updCnt();await refreshStatus();await loadTypes();await loadList(true);await reopenView();
+  await deleteItems(ids,items);
 };
 $('#upload').onclick=async()=>{
   const i=await j('/api/info'); if(!i.dirty)return; const bk=$('#bk').checked;
-  const stop=await stopJfForWrite(); if(!stop.ok)return;
-  if(priv.can_write_db===false&&priv.mode==='limited'){
+  await refreshSvc(); await refreshJf(true);
+  const managed=i.platform==='windows'&&svcInfo&&svcInfo.kind==='windows';
+  const running=managed&&((jfLast&&jfLast.state==='running')||svcInfo.running===true);
+  const summary=t('upload_confirm',{src:i.src,n:i.dirty,bk:bk?t('yes'):t('no_unchecked')});
+  const choice=await askModal({
+    title:t('upload'),
+    text:running?summary+'\n\n'+t('win_upload_service_note'):summary,
+    buttons:[{label:t('cancel'),value:'cancel'},{label:t('upload'),value:'go',primary:true}],
+  });
+  if(choice!=='go')return;
+  if(priv.platform!=='windows'&&priv.can_write_db===false&&priv.mode==='limited'){
     if(!(await ensureAdmin(t('e_write_src',{src:i.src}))))return;
   }
-  if(!confirm(t('upload_confirm',{src:i.src,n:i.dirty,bk:bk?t('yes'):t('no_unchecked')})))return;
+  const stop=managed?{ok:true,stopped:false,managed:true}:await stopJfForWrite();
+  if(!stop.ok)return;
   $('#upload').disabled=true; $('#upload').classList.add('working');
-  let res=await postAdmin('/api/upload',{backup:bk,ver:(jfLast&&jfLast.info&&jfLast.info.Version)||'',force_schema:false},t('e_write_admin'));
+  const payload={backup:bk,ver:(jfLast&&jfLast.info&&jfLast.info.Version)||'',force_schema:false,
+    manage_service:stop.managed};
+  let res=await postAdmin('/api/upload',payload,t('e_write_admin'));
   if(!res.ok&&res.t&&res.t.schema){
     const mm=(res.t.schema_missing||[]).join(', ');
     const r3=await askModal({title:t('schema_title'),
       text:t('schema_text',{tables:mm})+'\n\n'+t('schema_confirm'),
       buttons:[{label:t('cancel'),value:'cancel'},{label:t('schema_confirm'),value:'go',primary:true}]});
     if(r3==='go')
-      res=await postAdmin('/api/upload',{backup:bk,ver:(jfLast&&jfLast.info&&jfLast.info.Version)||'',force_schema:true},t('e_write_admin'));
+      res=await postAdmin('/api/upload',Object.assign({},payload,{force_schema:true}),t('e_write_admin'));
   }
   $('#upload').classList.remove('working');
   const ok=res.ok, r=res.t;
-  if(!ok){alert(t('upload_failed',{err:r.error||'error'}));await refreshStatus();await resumeJfAfterFailure(stop);return}
+  if(!ok){
+    alert(t('upload_failed',{err:r.error||'error'}));
+    await refreshStatus();
+    if(stop.managed){await refreshJf(true);await refreshSvc()}
+    else await resumeJfAfterFailure(stop);
+    return;
+  }
   sel.clear();updCnt();rows=[];view=null;$('#tree').innerHTML='';$('#title').textContent=t('choose_item');
   await refreshStatus();await loadTypes();await loadList();
   const msg=t('upload_done',{n:r.sent,backup:r.backup?t('backup_yes',{path:r.backup}):t('backup_none'),
     rebased:r.rebased?t('rebased_note'):''});
-  await startJfAfter(msg,stop.stopped);
-  if(!stop.stopped)showHint(msg,8000);
+  if(stop.managed){
+    await refreshJf(true);await refreshSvc();
+    if(r.restart_ok===false)alert(t('win_restart_failed',{err:r.restart_error||''}));
+    showHint(msg,8000);
+  }else{
+    await startJfAfter(msg,stop.stopped);
+    if(!stop.stopped)showHint(msg,8000);
+  }
   refreshDisks();
 };
 function shq(s){return "'"+String(s||'').replace(/'/g,"'\\''")+"'"}
 function sqlStopStart(){
   const win=priv.platform==='windows';
   const k=svcInfo&&svcInfo.kind, n=(svcInfo&&svcInfo.name)||'jellyfin';
-  if(win) return {stop:'# Zatrzymaj Jellyfin (np. sc stop <nazwa_uslugi>)',start:'# Uruchom Jellyfin ponownie'};
+  if(win){
+    if(k==='windows') return {stop:'sc.exe stop "'+n+'"',start:'sc.exe start "'+n+'"'};
+    return {stop:'# Zatrzymaj Jellyfin (np. sc.exe stop <nazwa_uslugi>)',start:'# Uruchom Jellyfin ponownie'};
+  }
   if(k==='docker') return {stop:'sudo docker stop '+shq(n),start:'sudo docker start '+shq(n)};
   if(k==='systemd') return {stop:'sudo systemctl stop '+shq(n),start:'sudo systemctl start '+shq(n)};
   return {stop:'# Zatrzymaj Jellyfin (systemctl stop jellyfin / docker stop jellyfin)',start:'# Uruchom Jellyfin ponownie'};
@@ -1261,14 +1380,30 @@ function renderBackupDirs(d){
 $('#bopenroot').onclick=()=>openBackupFolder(false);
 $('#bopenwork').onclick=()=>openBackupFolder(true);
 $('#histbackup').onclick=async()=>{
-  const stop=await stopJfForWrite(); if(!stop.ok)return;
+  const i=await j('/api/info');
+  await refreshSvc(); await refreshJf(true);
+  let stop={ok:true,stopped:false,managed:false};
+  if(i.platform==='windows'&&svcInfo&&svcInfo.kind==='windows'){
+    if(((jfLast&&jfLast.state==='running')||svcInfo.running===true)&&!serviceAutoOn()){
+      const r=await askModal({title:t('jf_on_title'),text:t('win_backup_confirm'),
+        buttons:[{label:t('cancel'),value:'cancel'},{label:t('stop_and_continue'),value:'go',primary:true}]});
+      if(r!=='go')return;
+    }
+    stop={ok:true,stopped:false,managed:true};
+  }else{
+    stop=await stopJfForWrite(); if(!stop.ok)return;
+  }
   startJobPoll(); jobProg(true,0,t('job_backup',{p:0}));
-  const {ok,t:r}=await post('/api/backup',{ver:(jfLast&&jfLast.info&&jfLast.info.Version)||''});
+  const {ok,t:r}=await post('/api/backup',{ver:(jfLast&&jfLast.info&&jfLast.info.Version)||'',
+    manage_service:stop.managed});
   stopJobPoll(); jobProg(false);
   const m=$('#hmsg'); m.className=ok?'ok':'miss';
   if(!ok){
     m.textContent=t('backup_failed',{err:r.error||'error'});
-    await resumeJfAfterFailure(stop);
+    if(stop.managed){
+      await refreshJf(true);
+      if(jfLast&&jfLast.state!=='running'&&svcInfo&&svcInfo.kind)await doService('start');
+    }else await resumeJfAfterFailure(stop);
     return;
   }
   m.textContent=t('backup_done',{path:r.path});
@@ -1277,7 +1412,13 @@ $('#histbackup').onclick=async()=>{
     renderBackups(d);
     renderBackupDirs(d);
   }catch(e){}
-  await startJfAfter(t('backup_done',{path:r.path}),stop.stopped);
+  if(stop.managed){
+    await refreshJf(true);await refreshSvc();
+    if(r.restart_ok===false)alert(t('win_restart_failed',{err:r.restart_error||''}));
+    showHint(t('backup_done',{path:r.path}),8000);
+  }else{
+    await startJfAfter(t('backup_done',{path:r.path}),stop.stopped);
+  }
 };
 const fmtItem=it=>{
   let s=it.Type?it.Type:''; if(it.Name) s+=(s?' · ':'')+it.Name;
@@ -1469,17 +1610,28 @@ function renderCompareItem(item){
 }
 
 async function revertSource(rec, isBackup){
-  const stop=await stopJfForWrite(); if(!stop.ok)return;
-  if(priv.can_write_db===false&&priv.mode==='limited'){
+  const i=await j('/api/info');
+  await refreshSvc(); await refreshJf(true);
+  let stop={ok:true,stopped:false,managed:false};
+  if(i.platform==='windows'&&svcInfo&&svcInfo.kind==='windows'){
+    if(((jfLast&&jfLast.state==='running')||svcInfo.running===true)&&!serviceAutoOn()){
+      const r=await askModal({title:t('jf_on_title'),text:t('win_upload_confirm'),
+        buttons:[{label:t('cancel'),value:'cancel'},{label:t('stop_and_continue'),value:'go',primary:true}]});
+      if(r!=='go')return;
+    }
+    stop={ok:true,stopped:false,managed:true};
+  }else{
+    stop=await stopJfForWrite(); if(!stop.ok)return;
+  }
+  if(priv.platform!=='windows'&&priv.can_write_db===false&&priv.mode==='limited'){
     if(!(await ensureAdmin(t('e_write_src',{src:lastInfo?lastInfo.src:''}))))return;
   }
-  const i=await j('/api/info');
   if(i.dirty&&!confirm(t('discard_confirm',{n:i.dirty})))return;
   if(!confirm(t('revert_confirm',{ts:rec.ts})))return;
   const api=isBackup?'/api/backups':'/api/revert';
   const payload=isBackup
-    ?{action:'revert',id:rec.id,backup:$('#bk').checked,force_schema:false}
-    :{id:rec.id,backup:$('#bk').checked,force_schema:false};
+    ?{action:'revert',id:rec.id,backup:$('#bk').checked,force_schema:false,manage_service:stop.managed}
+    :{id:rec.id,backup:$('#bk').checked,force_schema:false,manage_service:stop.managed};
   busyStart();
   let res=await postAdmin(api,payload,t('e_write_admin'));
   if(!res.ok&&res.t&&res.t.schema){
@@ -1492,13 +1644,26 @@ async function revertSource(rec, isBackup){
   }
   busyEnd();
   const ok=res.ok, r=res.t;
-  if(!ok){alert(t('revert_failed',{err:r.error||'error'}));await resumeJfAfterFailure(stop);return}
+  if(!ok){
+    alert(t('revert_failed',{err:r.error||'error'}));
+    if(stop.managed){
+      await refreshJf(true);
+      if(jfLast&&jfLast.state!=='running'&&svcInfo&&svcInfo.kind)await doService('start');
+    }else await resumeJfAfterFailure(stop);
+    return;
+  }
   sel.clear();updCnt();rows=[];view=null;$('#tree').innerHTML='';$('#title').textContent=t('choose_item');
   await refreshStatus(); await loadTypes(); await loadList();
   if(getComputedStyle($('#win_history')).display==='flex') openHistory();
   const msg=t('revert_done',{ts:rec.ts})+(r.backup?'\n'+t('backup_yes',{path:r.backup}):'');
-  await startJfAfter(msg,stop.stopped);
-  if(!stop.stopped)showHint(msg,8000);
+  if(stop.managed){
+    await refreshJf(true);await refreshSvc();
+    if(r.restart_ok===false)alert(t('win_restart_failed',{err:r.restart_error||''}));
+    showHint(msg,8000);
+  }else{
+    await startJfAfter(msg,stop.stopped);
+    if(!stop.stopped)showHint(msg,8000);
+  }
 }
 async function revertHistory(rec){ return revertSource(rec,false); }
 async function revertBackup(rec){ return revertSource(rec,true); }
@@ -1590,22 +1755,28 @@ async function chooseDbFile(){
   }
 }
 $('#openfile').onclick=async()=>{
+  if(lastInfo&&lastInfo.platform==='windows'&&lastInfo.dialog!==false){
+    await openFromSystemDialog(true);
+    return;
+  }
   const f=await chooseDbFile();
   if(f===undefined){openLegacyFilePicker();return}
   if(!f)return;
   if(!(await confirmDiscard()))return;
   await uploadDbFile(f);
 };
-$('#pickfile').onclick=async()=>{
+async function openFromSystemDialog(copyOnly){
   if(!(await confirmDiscard()))return;
-  $('#pickfile').classList.add('working');
+  const button=$(copyOnly?'#openfile':'#pickfile');
+  button.classList.add('working');
   const pk=await post('/api/pickpath',{});
-  $('#pickfile').classList.remove('working');
+  button.classList.remove('working');
   if(!pk.ok){if(pk.t.error!==t('e_pick_cancelled'))alert(t('open_failed',{err:pk.t.error||'error'}));return}
-  const {ok,t:r}=await postAdmin('/api/open',{path:pk.t.path},t('e_write_admin'));
+  const {ok,t:r}=await postAdmin('/api/open',{path:pk.t.path,copy_only:copyOnly},t('e_write_admin'));
   if(!ok){alert(t('open_failed',{err:r.error||'error'}));return}
   await afterLoad();
-};
+}
+$('#pickfile').onclick=()=>openFromSystemDialog(false);
 $('#filein').addEventListener('cancel',()=>releaseFilePicker(true));
 $('#filein').onchange=async()=>{
   const f=$('#filein').files[0];
@@ -1617,9 +1788,9 @@ $('#filein').onchange=async()=>{
 $('#export').onclick=()=>postDownload('/api/export',{t:TOKEN});
 
 // ---- Jellyfin: wykrywanie wersji i portu ----
-function renderJf(i){
+function renderJf(i,clearHint=true){
   jfLast=i;updateTop();
-  if(i.state==='running') hideHint();
+  if(i.state==='running'&&clearHint) hideHint();
   const st=$('#jfstat');
   if(i.state==='running'){
     st.className='run';
@@ -1634,10 +1805,30 @@ function renderJf(i){
     st.textContent=t('jf_off',{port:i.port,src:i.source});
   }
 }
-async function refreshJf(force){
-  let i; try{i=await j('/api/jellyfin'+(force?'?refresh=1':''))}catch(e){$('#jfstat').textContent=t('jf_check_error');return}
-  renderJf(i);
-  if(i.state==='wrong'&&!sessionStorage.getItem('jfAsked')){sessionStorage.setItem('jfAsked','1');openPortModal(i)}
+function scheduleJfRetry(){
+  if($('#win_conn').style.display!=='flex')return;
+  jfRetry=setTimeout(()=>{
+    jfRetry=null;
+    if(busyN)scheduleJfRetry();
+    else refreshJf(true,true);
+  },5000);
+}
+function refreshJf(force,background=false){
+  clearTimeout(jfRetry);
+  jfRetry=null;
+  if(jfRequest)return jfRequest;
+  let running=false;
+  jfRequest=j('/api/jellyfin'+(force?'?refresh=1':''),background)
+    .then(i=>{
+      renderJf(i,!background);
+      running=i.state==='running';
+    })
+    .catch(()=>{$('#jfstat').textContent=t('jf_check_error')})
+    .finally(()=>{
+      jfRequest=null;
+      if(!running)scheduleJfRetry();
+    });
+  return jfRequest;
 }
 function openPortModal(i){
   i=i||{port:8096,state:'off'};
@@ -1646,7 +1837,7 @@ function openPortModal(i){
   $('#modal').style.display='flex'; $('#mport').focus(); $('#mport').select();
 }
 const closePortModal=()=>{$('#modal').style.display='none'};
-$('#jfport').onclick=()=>{closeWin('#win_conn');openPortModal({port:($('#mport').value||8096),state:'off'})};
+$('#jfport').onclick=()=>{closeWin('#win_conn');openPortModal(jfLast)};
 $('#jfcheck').onclick=()=>refreshJf(true);
 $('#mcancel').onclick=closePortModal;
 $('#modal').onclick=e=>{if(e.target.id==='modal')closePortModal()};
@@ -1667,7 +1858,7 @@ $('#msave').onclick=async()=>{
   $('#mmsg').className=r.state==='running'?'ok':'';
   $('#mmsg').textContent=(r.persisted?t('port_saved',{port}):t('port_session',{port}))
     +(r.state==='running'?t('port_found_after',{ver:r.info.Version}):t('port_none_after'));
-  setTimeout(()=>{closePortModal();openWin('#win_conn');refreshJf(true);refreshSvc()},r.state==='running'?900:1800);
+  setTimeout(()=>{closePortModal();openWin('#win_conn');refreshSvc()},r.state==='running'?900:1800);
 };
 $('#loadmore').onclick=()=>loadList(false,true);
 $('#type').onchange=()=>{$('#type').title=$('#type').options[$('#type').selectedIndex].text;loadList()};
@@ -1710,10 +1901,9 @@ $('#reload').onclick=async()=>{
 // ---- uprawnienia (LIMITED / ADMIN), sterowanie Jellyfinem, brak bazy ----
 function renderTopMode(){
   const e=$('#topmode'); if(!e)return;
-  if(!priv.platform){e.style.display='none';return}
+  if(!priv.platform)return;
   const raw=priv.label||(priv.platform==='windows'?'user':priv.mode==='root'?'root':priv.mode==='admin'?'sudo':'user');
   const label=['root','admin','sudo','user'].includes(raw)?raw:'user';
-  e.style.display='';
   e.className=label;
   e.textContent=label.toUpperCase();
   e.title=t('topmode_tip',{mode:label.toUpperCase()});
@@ -1742,7 +1932,7 @@ function renderMode(){
   h.textContent=(priv.mode==='limited'&&priv.unreadable>0)?t('priv_hint',{n:priv.unreadable}):'';
   h.style.display=h.textContent?'block':'none';
 }
-async function refreshPriv(){ try{priv=await j('/api/priv')}catch(e){return} renderMode(); }
+async function refreshPriv(){ try{priv=await j('/api/priv')}catch(e){return} const w=$('#winuacnote'); if(w)w.style.display=(priv.platform==='windows'&&priv.helper)?'block':'none'; renderMode(); }
 async function refreshSvc(){ try{svcInfo=await j('/api/service')}catch(e){svcInfo=null} updateTop(); }
 function stShort(s){return t('st_short_'+s)}
 function diskRow(d){
@@ -1795,8 +1985,8 @@ function updateDiskChip(){
   b.onclick=()=>{diskSel=null;updateDiskChip();loadList()};
   c.append(b);
 }
-function riskySel(){
-  const risky=rows.filter(r=>sel.has(r.Id)&&(r.dcolor==='red'||r.dcolor==='orange'));
+function riskyItems(items){
+  const risky=items.filter(r=>r.dcolor==='red'||r.dcolor==='orange');
   if(!risky.length)return null;
   const by={};
   risky.forEach(r=>{const k=r.TopParentId||'?';by[k]=(by[k]||0)+1});
@@ -1814,9 +2004,14 @@ function updateTop(){
     else if(i.state==='wrong'){st.className='bad';st.textContent=t('svc_state_wrong',{port:i.port})}
     else{st.className='off';st.textContent=t('svc_state_off')}
   }
-  b1.disabled=!has||i.state!=='running'; b0.disabled=!has||i.state==='running';
-  b1.title=has?t('svc_stop_title',{kind:svcInfo.kind,name:svcInfo.name}):t('svc_none');
-  b0.title=has?t('svc_start_title',{kind:svcInfo.kind,name:svcInfo.name}):t('svc_none');
+  const portRunning=i.state==='running';
+  const svcRunning=!!(has&&(svcInfo.running!==undefined?svcInfo.running:portRunning));
+  b1.disabled=!has||!(svcRunning||portRunning); b0.disabled=!has||svcRunning||portRunning;
+  const kind=has?(svcInfo.kind==='windows'?t('svc_kind_windows'):svcInfo.kind):'';
+  const plat=(priv&&priv.platform)||(lastInfo&&lastInfo.platform);
+  const none=plat==='windows'?t('svc_none_windows'):t('svc_none');
+  b1.title=has?t('svc_stop_title',{kind,name:svcInfo.name}):none;
+  b0.title=has?t('svc_start_title',{kind,name:svcInfo.name}):none;
 }
 async function onPrivChanged(){
   await refreshPriv(); const i=await refreshStatus();
@@ -1825,7 +2020,7 @@ async function onPrivChanged(){
 }
 let pwResolve=null;
 function ensureAdmin(reason){
-  if(priv.platform==='windows'){alert(t('mode_windows_tip'));return Promise.resolve(false)}
+  if(priv.platform==='windows') return Promise.resolve(!!priv.helper);
   if(priv.mode!=='limited') return Promise.resolve(true);
   if(!priv.sudo){alert(t('sudo_missing_alert'));return Promise.resolve(false)}
   return new Promise(res=>{
@@ -2013,7 +2208,16 @@ $('#langnow').textContent=LANG.toUpperCase();
 renderLangMenu();
 renderNodbLangs();
 applyTheme(document.documentElement.getAttribute('data-theme')||'auto',false);
-$('#theme').onchange=()=>applyTheme($('#theme').value);
+$('#theme').onchange=async e=>{
+  const picker=e.currentTarget;
+  const theme=picker.value;
+  applyTheme(theme);
+  picker.disabled=true;
+  try{
+    const {ok,t:r}=await post('/api/settings',{theme});
+    if(!ok||!r.persisted)showHint(r.error||t('theme_save_failed'),8000);
+  }finally{picker.disabled=false}
+};
 function setBootProgress(pct){
   const p=Math.max(0,Math.min(100,Math.round(pct)));
   const pctEl=$('#bootpct'); if(pctEl)pctEl.textContent=p+'%';

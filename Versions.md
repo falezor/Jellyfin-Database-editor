@@ -2,6 +2,16 @@
 
 ## 1.0.x
 
+### 1.0.2 (2026-12-21)
+
+- **Windows services and UAC.** Start and stop the detected Jellyfin service from Connection. Upload, Revert and original-database backup can use one UAC prompt for protected operations. Upload shows a single in-app confirmation before UAC.
+- **Connection.** Remembers the last verified Jellyfin port. While Connection is open, it retries in the background about every five seconds until Jellyfin responds. The port dialog opens from **Port…**.
+- **Working copy.** Right-click a title to delete it and its displayed descendants after confirmation. The editable lists and API protect Jellyfin's structural folders, generated views and the detached UserData placeholder.
+- **Windows interface.** File import uses the system picker and opens a working copy for editing and export. The USER or ADMIN badge is visible at startup. The selected theme persists across launches. Auto is the default, with Dark used when the launcher opens the browser because WebView2 Runtime is missing.
+- **Verification.** 71 automated tests passed. The Windows test builds were exercised manually on Windows 10, Windows 11 and Windows Server.
+- **Windows installers.** Both installers stay responsive during optional WebView2 setup. The online version downloads the signed bootstrapper without opening a console. The offline version includes the x64 runtime.
+- **Desktop packages.** Linux x86_64 AppImage joins the Debian package. macOS users can choose a DMG or PKG for Apple silicon or Intel.
+
 ### 1.0.1 (2026-11-24)
 - **Backup visibility:** the History window shows the manual-backup and working-copy folders and has buttons to open them in the desktop file manager.
 - **Working-copy backups in the list:** backups made with **Back up working copy** now receive an index entry, appear under **Manual backups**, and can be compared, restored and deleted. Older unindexed working-copy files are imported automatically.

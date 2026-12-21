@@ -320,10 +320,10 @@ def run_control_window(url: str, proc: subprocess.Popen, quit_file: Path,
 
 
 def run_native(url: str):
-    """Return (status, detail): ok | fallback."""
+    """Return (status, detail): ok | missing_webview2 | fallback."""
     version = webview2_version()
     if version is None:
-        return "fallback", ("WebView2 Runtime is not installed; "
+        return "missing_webview2", ("WebView2 Runtime is not installed; "
                             "install it from https://go.microsoft.com/fwlink/p/?LinkId=2124703")
     try:
         import webview
@@ -443,6 +443,14 @@ def main() -> int:
     setup_streams()
     args = sys.argv[1:]
 
+    if "--elevated-helper" in args:
+        import jf_browser
+
+        index = args.index("--elevated-helper")
+        if len(args) >= index + 3:
+            return jf_browser.run_elevated_helper(args[index + 1], args[index + 2])
+        return 2
+
     if "--server" in args:
         args = [arg for arg in args if arg != "--server"]
         import jf_browser
@@ -510,6 +518,8 @@ def main() -> int:
         status, detail = run_native(url)
         if status == "ok":
             return 0
+        if status == "missing_webview2":
+            url += ("&" if "?" in url else "?") + "default_theme=dark"
         note(f"{detail}; opening the browser")
         try:
             webbrowser.open(url)

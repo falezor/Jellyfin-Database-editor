@@ -63,11 +63,41 @@ If the folder is writable, settings and history stay next to the exe
 %LOCALAPPDATA%\JellyfinDBEditor\logs\app.log
 ```
 
-The WebView2 profile (localStorage for language/theme) is stored in:
+The theme is saved in the editor settings. Auto is the default. If the launcher
+opens the browser because WebView2 Runtime is missing, Dark is the default.
+A saved theme takes precedence in both cases.
+
+The WebView2 profile (including language storage) is stored in:
 
 ```text
 %LOCALAPPDATA%\JellyfinDBEditor\webview\
 ```
+
+## Jellyfin service and UAC
+
+The editor runs as the normal user. It detects the standard Windows service
+installed by Jellyfin (`JellyfinServer`; it also checks the service registry for
+other Jellyfin service names).
+
+- **Stop / Start** in the Connection window controls that service. If the
+  current user cannot control it directly, Windows shows one UAC prompt.
+- **Upload**, **Revert** and **Backup original** can stop the service, create
+  the optional backup, replace the database and start the service again as one
+  elevated operation. This avoids several UAC prompts for one action.
+- Cancelling the UAC prompt leaves the database and the service unchanged.
+- The elevated helper is the same `jellyfin-db-editor.exe` started with the
+  internal `--elevated-helper` argument. It accepts only a fixed request file:
+  service start/stop, database install/backup, and protected `.db`/`.bak` file
+  operations. It never opens a shell and exits after one request.
+- If Jellyfin runs as a tray/portable process without a Windows service, the
+  editor cannot stop it automatically. Stop it manually before Upload.
+- The elevated write path accepts local drive paths only (for example
+  `C:\ProgramData\...`); UNC/network database paths are rejected by the helper.
+  Stop Jellyfin manually first if you must edit a database on a network share.
+
+The service must be installed as a Windows service for these buttons to
+appear (it may be running or stopped). A Jellyfin server started manually from
+a console or the tray app is outside the service-control path.
 
 ## Installer (x86/x64, Windows 10+)
 
@@ -89,20 +119,41 @@ python windows\build_exe.py --out "$env:USERPROFILE\Downloads"
 python windows\build_exe.py --out "$env:USERPROFILE\Downloads"
 ```
 
-Then build the combined installer:
+Then build the combined online installer:
 
 ```powershell
 powershell -File windows\build_installer.ps1 `
-  -PayloadX64 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.1_windows_x64_portable" `
-  -PayloadX86 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.1_windows_x86_portable" `
+  -PayloadX64 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.2_windows_x64_portable" `
+  -PayloadX86 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.2_windows_x86_portable" `
   -Makensis "C:\Program Files (x86)\NSIS\makensis.exe"
 ```
 
 The result is:
 
 ```text
-%USERPROFILE%\Downloads\jellyfin-db-editor_1.0.1_windows_x86_x64_setup.exe
+%USERPROFILE%\Downloads\jellyfin-db-editor_1.0.2_windows_x86_x64_setup.exe
 ```
+
+Build the x64 offline installer (includes the Microsoft WebView2 Standalone
+Runtime for offline installation):
+
+```powershell
+powershell -File windows\build_installer.ps1 -Offline `
+  -PayloadX64 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.2_windows_x64_portable" `
+  -PayloadX86 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.2_windows_x86_portable" `
+  -Makensis "C:\Program Files (x86)\NSIS\makensis.exe"
+```
+
+The offline result is:
+
+```text
+%USERPROFILE%\Downloads\jellyfin-db-editor_1.0.2_windows_x64_offline_setup.exe
+```
+
+`build_installer.ps1 -Offline` downloads and signature-verifies
+`MicrosoftEdgeWebView2RuntimeInstallerX64.exe` from Microsoft unless
+`-WebView2OfflineX64` points to an existing copy. The offline installer is
+x64-only for WebView2; 32-bit Windows remains pending.
 
 The installer:
 
@@ -112,18 +163,25 @@ The installer:
   optional desktop shortcut with the same display name,
 - registers an uninstaller in Apps & Features,
 - selects x64 or x86 automatically; it does not ask the user,
-- detects WebView2 using Microsoft's official registry GUID and shows a link
-  only when it is genuinely missing; the app then uses the browser fallback,
+- detects WebView2 using Microsoft's official registry GUID; when it is missing,
+  the online installer shows an optional checkbox and, after the user confirms,
+  downloads the Microsoft bootstrapper without showing a console. The
+  installation page shows the download, signature check and installation stages.
+  The app opens in the browser if WebView2 is unavailable,
+- offers an offline variant that includes the Microsoft WebView2 x64 Standalone
+  Runtime and installs it only when the user checks the optional checkbox,
 - preserves `backups/`, `history/`, `tmp/` and `jf_browser.settings.json` on uninstall.
 
-The installer deliberately does **not** embed the WebView2 Evergreen Bootstrapper.
-Windows Defender's ML engine flagged the unsigned NSIS installer containing and
-executing that nested bootstrapper as `Trojan:Win32/Bearfoos.B!ml` (a false
-positive; the bootstrapper itself is Microsoft-signed and scans clean). Removing
-the nested bootstrapper keeps the installer clean. Microsoft's
+The **online** installer does not embed a WebView2 executable. An earlier build
+embedded the Evergreen Bootstrapper and Windows Defender's ML engine flagged the
+unsigned NSIS installer as `Trojan:Win32/Bearfoos.B!ml` (a false positive; the
+bootstrapper itself is Microsoft-signed and scans clean). The current online
+variant downloads the official bootstrapper at install time after explicit
+confirmation. The offline variant only extracts its included runtime when the
+user selects the checkbox. Microsoft's
 [WebView2 distribution documentation](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
-does allow including the bootstrapper or standalone installer, but that should be
-combined with code signing and/or a Microsoft false-positive submission.
+allows including the bootstrapper or standalone installer; code signing is still
+recommended for public distribution.
 
 The executable keeps the technical filename `jellyfin-db-editor.exe`; the
 user-facing product name, Start Menu shortcut, uninstall entry and installer

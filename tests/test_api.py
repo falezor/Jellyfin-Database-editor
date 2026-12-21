@@ -343,6 +343,122 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.server.host_status(f'192.168.1.50:{self.server.port}'), 403)
         self.assertEqual(self.server.host_status(f'127.0.0.1:{self.server.port}'), 200)
 
+    def test_theme_saved_independently_of_browser_storage(self):
+        status, saved = self.server.post('/api/settings', {'theme': 'dark'})
+        self.assertEqual(status, 200)
+        self.assertTrue(saved['persisted'])
+        with open(self.server.config, encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['theme'], 'dark')
+        with self.server.opener.open(self.server.base + '/', timeout=10) as response:
+            self.assertIn(b"var _theme='dark';", response.read())
+        status, _ = self.server.post('/api/settings', {'theme': 'invalid'})
+        self.assertEqual(status, 400)
+
+    def test_open_as_copy_cannot_replace_the_selected_database(self):
+        try:
+            status, _ = self.server.post('/api/open', {'path': self.db, 'copy_only': True})
+            self.assertEqual(status, 200)
+            status, info = self.server.get('/api/info')
+            self.assertEqual(status, 200)
+            self.assertEqual(info['kind'], 'upload')
+            self.assertEqual(info['label'], os.path.basename(self.db))
+            self.assertNotEqual(info['src'], self.db)
+            status, error = self.server.post('/api/upload', {'backup': True})
+            self.assertEqual(status, 400)
+            self.assertEqual(error['error'], j.TEXT['e_upload_mode']['en'])
+        finally:
+            self.server.post('/api/open', {'path': self.db})
+
+    def test_delete_complete_series_from_working_copy(self):
+        with tempfile.TemporaryDirectory(prefix='jf-delete-tree-') as tmp:
+            db = os.path.join(tmp, 'jellyfin.db')
+            create_advanced_db(db)
+            con = sqlite3.connect(db)
+            try:
+                # This episode belongs to the series but has no season in its parent chain.
+                con.execute("UPDATE BaseItems SET ParentId='' WHERE Id='ep-2'")
+                con.commit()
+                server = Server(db)
+                try:
+                    status, items = server.get('/api/tree?id=series-1')
+                    self.assertEqual(status, 200)
+                    ids = [row['Id'] for row in items]
+                    self.assertCountEqual(ids, ['series-1', 'season-1', 'ep-1', 'ep-2'])
+                    status, result = server.post('/api/delete', {'ids': ids})
+                    self.assertEqual(status, 200)
+                    self.assertEqual(result['deleted'], 4)
+                    self.assertEqual(server.get('/api/tree?id=series-1'), (200, []))
+                    status, other = server.get('/api/tree?id=series-2')
+                    self.assertEqual(status, 200)
+                    self.assertCountEqual([row['Id'] for row in other], ['series-2', 'season-2', 'ep-3'])
+                    self.assertEqual(con.execute("SELECT COUNT(*) FROM BaseItems WHERE Id='series-1'").fetchone()[0], 1)
+                finally:
+                    server.close()
+            finally:
+                con.close()
+
+    def test_system_items_are_hidden_and_protected(self):
+        with tempfile.TemporaryDirectory(prefix='jf-library-definitions-') as tmp:
+            db = os.path.join(tmp, 'jellyfin.db')
+            create_test_db(db, count=1)
+            root = os.path.join(tmp, 'root')
+            os.mkdir(root)
+            system_items = [
+                ('library', 'Movies', 'MediaBrowser.Controller.Entities.CollectionFolder', os.path.join(root, 'Movies')),
+                ('playlists', 'Playlists', 'Emby.Server.Implementations.Playlists.PlaylistsFolder', r'%AppDataPath%\playlists'),
+                ('root', 'root', 'MediaBrowser.Controller.Entities.AggregateFolder', root),
+                ('user-root', 'default', 'UserRootFolder', os.path.join(root, 'default')),
+                ('plugin-root', 'Plugin locations', 'Plugin.NavigationFolder', os.path.join(root, 'plugin')),
+                ('live-tv', 'Live TV', 'MediaBrowser.Controller.Entities.UserView', r'%MetadataPath%\views\livetv'),
+                ('shadow-view', 'Movies', 'UserView', os.path.join(root, 'Movies')),
+                ('plugin-view', 'Home', 'Plugin.HomeSection', '%MetadataPath%/views/plugin'),
+                ('00000000-0000-0000-0000-000000000001', 'Detached user data', 'PLACEHOLDER', None),
+                ('legacy-placeholder', 'Detached user data', 'placeholder', None),
+                ('00000000000000000000000000000001', 'Detached user data', 'Test.LegacyRecord', None),
+            ]
+            con = sqlite3.connect(db)
+            try:
+                records = [(item, name, kind, path, '{}', '') for item, name, kind, path in system_items]
+                con.executemany('INSERT INTO BaseItems (Id, Name, Type, Path, Data, ParentId) VALUES (?, ?, ?, ?, ?, ?)',
+                                records + [('playlist-1', 'Watch later', 'MediaBrowser.Controller.Playlists.Playlist',
+                                            '', '{}', 'playlists'),
+                                           ('media-folder', 'Media', 'MediaBrowser.Controller.Entities.Folder',
+                                            tmp, '{}', 'root')])
+                con.execute("UPDATE BaseItems SET Path=? WHERE Id='item-000'", ('%MetadataPath%/views-archive/movie.mkv',))
+                con.execute('CREATE TABLE UserData (ItemId TEXT REFERENCES BaseItems(Id), PlaybackPositionTicks INTEGER)')
+                con.execute('INSERT INTO UserData VALUES (?, ?)', ('00000000-0000-0000-0000-000000000001', 12345))
+                con.commit()
+            finally:
+                con.close()
+
+            server = Server(db)
+            try:
+                protected = j.TEXT['e_system_record']['en']
+                for item, _, kind, _ in system_items:
+                    with self.subTest(item=item):
+                        self.assertEqual(server.get('/api/tree?id=' + item), (200, []))
+                        self.assertEqual(server.get('/api/list?type=type:' + kind), (200, []))
+                        self.assertEqual(server.post('/api/edit', {'id': item, 'fields': {'name': 'New name'}}),
+                                         (400, {'error': protected}))
+                        self.assertEqual(server.post('/api/delete', {'ids': ['item-000', item], 'force': True}),
+                                         (400, {'error': protected}))
+                status, items = server.get('/api/list')
+                self.assertEqual(status, 200)
+                self.assertCountEqual([row['Id'] for row in items], ['item-000', 'playlist-1', 'media-folder'])
+                self.assertEqual(server.post('/api/delete', {'ids': ['item-000', 'playlist-1', 'media-folder']})[1]['deleted'], 3)
+                self.assertEqual(server.get('/api/list'), (200, []))
+                self.assertEqual(server.get('/api/types'), (200, {'mode': 'type', 'items': []}))
+                self.assertEqual(server.get('/api/problems')[1]['total'], 0)
+                work = next(Path(server.data_dir).glob('tmp/jfdb_*/work.db'))
+                con = sqlite3.connect(work)
+                try:
+                    self.assertEqual(con.execute('SELECT PlaybackPositionTicks FROM UserData').fetchall(), [(12345,)])
+                    self.assertEqual(con.execute('PRAGMA foreign_key_check(UserData)').fetchall(), [])
+                finally:
+                    con.close()
+            finally:
+                server.close()
+
     def test_service_auto_setting(self):
         status, info = self.server.get('/api/info')
         self.assertEqual(status, 200)
