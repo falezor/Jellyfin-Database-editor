@@ -15,7 +15,7 @@ Version **1.0.2**:
 
 | Package | Download |
 |---|---|
-| Windows online (x86/x64) | [`jellyfin-db-editor_1.0.2_windows_x86_x64_setup.exe`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/jellyfin-db-editor_1.0.2_windows_x86_x64_setup.exe) |
+| Windows online (x64) | [Download the online installer (.exe)](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/jellyfin-db-editor_1.0.2_windows_x86_x64_setup.exe) |
 | Windows offline (x64 WebView2) | [`jellyfin-db-editor_1.0.2_windows_x64_offline_setup.exe`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/jellyfin-db-editor_1.0.2_windows_x64_offline_setup.exe) |
 | Windows portable (x64) | [`jellyfin-db-editor_1.0.2_windows_x64_portable.zip`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/jellyfin-db-editor_1.0.2_windows_x64_portable.zip) |
 | Debian / Ubuntu | [`jellyfin-db-editor_1.0.2.deb`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/jellyfin-db-editor_1.0.2.deb) |
@@ -36,7 +36,6 @@ offline version includes the x64 runtime. Windows and macOS packages are unsigne
 |---|---|
 | **Windows 10/11 x64** | **Supported** — native WebView2 window or browser fallback |
 | **Linux** | **Supported** — Debian package or x86_64 AppImage with GTK/WebKit, or run the source with a browser |
-| **Windows 32-bit** | **Pending** — the combined installer contains an x86 payload, but full 32-bit Windows validation is still pending |
 | **macOS** | Apple silicon and Intel packages. DMG and PKG tested on Apple silicon. |
 | **Headless server / remote UI** | **Pending** — the current interface is local-desktop oriented; remote/headless access is planned separately |
 
@@ -86,7 +85,7 @@ Screenshots:
 
 ### Windows
 
-- Windows 10 or newer, x64 for the supported build,
+- Windows 10 or 11 (x64),
 - Microsoft Edge WebView2 Runtime for the native window (the installer falls back to the browser if it is missing).
 
 ### Linux

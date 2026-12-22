@@ -62,7 +62,7 @@ Platform support:
 | Platform | Status | Notes |
 |---|---|---|
 | Linux | full | sudo, systemd/Docker, `/proc`, `/etc/fstab`, `lsblk` |
-| Windows | supported | no sudo; one-shot UAC helper for the Jellyfin service and protected writes; disks checked by path existence; file picker via tkinter |
+| Windows 10/11 x64 | supported | One-time UAC elevation for Jellyfin service control and protected writes. Disk checks use path availability. The file picker uses tkinter. |
 | macOS | DMG and PKG for Apple silicon and Intel | no `/proc`; sudo works like on Linux; systemd service control unavailable |
 
 On Windows the program normally runs as the user. Operations that need administrator rights (starting/stopping the Jellyfin Windows service, replacing a protected database, removing protected `.bak` files) start a one-shot helper through UAC. If the whole process/EXE is started elevated, the badge shows `ADMIN`; during a normal launch it shows `USER`.

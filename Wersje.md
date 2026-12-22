@@ -17,7 +17,7 @@
 - **Kopie robocze na liście:** kopie z przycisku **Backup kopii roboczej** dostają wpis w indeksie, są widoczne w **Ręcznych kopiach** i można je porównywać, przywracać oraz usuwać. Starsze nieindeksowane pliki są importowane automatycznie.
 - **Unikalne ID backupów:** kopie utworzone w tej samej sekundzie dostają różne ID i nazwy w obu folderach.
 - **Nazewnictwo i pakowanie:** UI, tytuł okna, metadane Windows, README i wpis `.desktop` w `.deb` używają spójnie **Jellyfin DB Editor**; techniczne nazwy pliku/pakietu pozostają `jellyfin-db-editor`.
-- **Windows:** detekcja WebView2 używa oficjalnego GUID; w release są połączony instalator x86/x64 i paczka portable x64. Walidacja 32-bitowego Windows jest nadal w toku.
+- **Windows:** wykrywanie WebView2 korzysta z oficjalnego identyfikatora GUID. Wydanie zawierało wspólny instalator x86/x64 i paczkę przenośną x64.
 - Testy: **52/52** źródłowe; zaktualizowane testy statyczne/API/GUI `.deb` i wszystkie joby CI pakowania przechodzą.
 
 ### 1.0.0 (2026-11-23)

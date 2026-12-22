@@ -29,6 +29,10 @@ Program **nie modyfikuje plików mediów** i nie dotyka oryginalnej bazy poza pr
 
 ## 2. Wymagania i uruchomienie
 
+Wydania dla Windows obsługują Windows 10 i 11 w architekturze x64. Dostępne są instalatory online i offline oraz wersja przenośna ZIP.
+
+### Uruchomienie na Linuksie
+
 - Python 3 (tylko biblioteka standardowa), Linux (wykrywanie dysków korzysta z `/proc` i `/etc/fstab`).
 - Przeglądarka graficzna.
 
@@ -40,7 +44,9 @@ sudo python3 jf_browser.py
 
 Bez uprawnień do bazy program startuje mimo to (ekran konfiguracji/„Nie wczytano bazy"), a uprawnienia można włączyć w UI hasłem sudo.
 
-**Platformy:** tryb ADMIN (sudo) dotyczy Linuksa i jest tam opcjonalny. **Windows** nie używa sudo — program działa jako LIMITED, a operacje wymagające administratora (usługa Jellyfina, zapis chronionej bazy, `.bak`) uruchamiają jednorazowy pomocnik przez UAC. Przycisk ADMIN pozostaje wyłączony; serwer nadal odrzuca `POST /api/priv {action:enable}`. **macOS** korzysta z WebKit. Wybierz obraz DMG lub instalator PKG odpowiedni dla procesora Apple lub Intel.
+### Różnice między platformami
+
+Tryb ADMIN (sudo) dotyczy Linuksa i jest tam opcjonalny. **Windows** nie używa sudo — program działa jako LIMITED, a operacje wymagające administratora (usługa Jellyfina, zapis chronionej bazy, `.bak`) uruchamiają jednorazowy pomocnik przez UAC. Przycisk ADMIN pozostaje wyłączony. Serwer nadal odrzuca `POST /api/priv {action:enable}`. **macOS** korzysta z WebKit. Wybierz obraz DMG lub instalator PKG odpowiedni dla procesora Apple lub Intel.
 
 **Windows — różnice:** systemowe okno wyboru pliku nie wymaga sudo (osobny proces Tk z ukrytą konsolą), „Wczytaj bazę z innej ścieżki" otwiera okno w aplikacji (Enter = OK, Esc = anuluj), a anulowanie wyboru pliku nie blokuje interfejsu. Domyślna propozycja ścieżki jest dobierana wg systemu (`C:\...` na Windows, `/...` na Linuksie), a nie z bieżącego wpisu. Ścieżka w formacie innego systemu (np. `/var/...` na Windows) jest odrzucana czytelnym komunikatem zamiast próby otwarcia ścieżki względnej; dotyczy to także `--db` — taka ścieżka jest pomijana i używana jest domyślna platformy. Komunikaty o braku bazy pokazują więc ścieżkę w formacie bieżącego systemu. Domyślne bazy: `%ProgramData%\Jellyfin\Server\data\jellyfin.db` i `%LOCALAPPDATA%\jellyfin\data\jellyfin.db`. Sterowanie usługą Jellyfina działa przez usługę Windows (`JellyfinServer` lub wykryta usługa Jellyfin); przyciski start/stop używają pomocnika UAC, gdy użytkownik nie ma bezpośrednich uprawnień.
 

@@ -17,7 +17,7 @@
 - **Working-copy backups in the list:** backups made with **Back up working copy** now receive an index entry, appear under **Manual backups**, and can be compared, restored and deleted. Older unindexed working-copy files are imported automatically.
 - **Unique backup IDs:** backups created in the same second get distinct IDs and filenames across both backup folders.
 - **Branding and packaging:** the UI, window title, Windows metadata, README and `.deb` desktop entry consistently use **Jellyfin DB Editor**; technical executable/package names remain `jellyfin-db-editor`.
-- **Windows:** WebView2 detection uses the official runtime GUID; the combined x86/x64 installer and x64 portable package are included in the release. 32-bit Windows validation is still pending.
+- **Windows:** WebView2 detection uses the official runtime GUID. This release included a combined x86/x64 installer and an x64 portable package.
 - Tests: **52/52** source; updated `.deb` static/API/GUI suites and all packaging CI jobs pass.
 
 ### 1.0.0 (2026-11-23)

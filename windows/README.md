@@ -99,14 +99,11 @@ The service must be installed as a Windows service for these buttons to
 appear (it may be running or stopped). A Jellyfin server started manually from
 a console or the tray app is outside the service-control path.
 
-## Installer (x86/x64, Windows 10+)
+## Windows installer
 
-One NSIS-based machine-wide installer contains both the x64 and x86 portable
-packages and selects the matching payload at install time:
-
-- x64 Windows gets the x64 package,
-- 32-bit Windows gets the x86 package,
-- Windows 10 or newer is required.
+Official support covers Windows 10 and 11 on x64. The NSIS installer also
+bundles the legacy x86 build for compatibility. It selects the architecture
+automatically. The legacy build is outside the supported platform list.
 
 Build both payloads first. Build the x64 payload with the normal 64-bit Python;
 build the x86 payload with a 32-bit Python 3.13 environment:
@@ -152,8 +149,7 @@ The offline result is:
 
 `build_installer.ps1 -Offline` downloads and signature-verifies
 `MicrosoftEdgeWebView2RuntimeInstallerX64.exe` from Microsoft unless
-`-WebView2OfflineX64` points to an existing copy. The offline installer is
-x64-only for WebView2; 32-bit Windows remains pending.
+`-WebView2OfflineX64` points to an existing copy. The bundled WebView2 runtime is x64 only.
 
 The installer:
 
