@@ -5,6 +5,17 @@ server on `127.0.0.1` and opens a native desktop window (WebView2 on Windows,
 GTK/WebKit on Linux, WKWebView on macOS) or the default browser. The original database and
 media files stay untouched until you explicitly use **Upload** or **Revert**.
 
+## Jellyfin DB Editor for Cockpit
+
+Manage Jellyfin directly from your Linux server’s Cockpit panel with
+[Jellyfin DB Editor for Cockpit](https://github.com/falezor/cockpit-jellyfin-db-editor).
+Browse the library, review edits on a private working copy and manage backups.
+The plugin requires a local Jellyfin service managed by systemd.
+
+[Download the GUI or CLI installer](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/latest)
+
+## Desktop preview
+
 <img width="1649" height="898" alt="Jellyfin DB Editor main window" src="https://github.com/user-attachments/assets/d7cda185-fb97-42fd-a4cd-714484596766" />
 
 <img width="1655" height="901" alt="Jellyfin DB Editor item editor" src="https://github.com/user-attachments/assets/25d13f14-5055-4dce-888c-9682308917d3" />
