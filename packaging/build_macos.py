@@ -79,7 +79,7 @@ def bundle(root, source, version, arch, cache):
     launcher.write_text(LAUNCH)
     launcher.chmod(0o755)
     shutil.copyfile(Path(__file__).with_name("macos_launcher.py"), resources / "macos_launcher.py")
-    for name in ("jf_browser.py", "i18n.py", "ui/index.html", "LICENSE"):
+    for name in ("jf_browser.py", "jf_backup.py", "jf_updates.py", "i18n.py", "ui/index.html", "LICENSE"):
         target = resources / name
         target.parent.mkdir(exist_ok=True)
         shutil.copyfile(source / name, target)

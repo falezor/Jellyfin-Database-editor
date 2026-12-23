@@ -343,6 +343,17 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.server.host_status(f'192.168.1.50:{self.server.port}'), 403)
         self.assertEqual(self.server.host_status(f'127.0.0.1:{self.server.port}'), 200)
 
+    def test_update_settings(self):
+        status, saved = self.server.post('/api/updates', {'action': 'preferences', 'enabled': False})
+        self.assertEqual(status, 200)
+        self.assertFalse(saved['enabled'])
+        self.assertTrue(saved['saved'])
+        status, state = self.server.post('/api/updates', {'action': 'auto'})
+        self.assertEqual(state['phase'], 'idle')
+        self.assertEqual(state['last'], 0)
+        status, _ = self.server.post('/api/updates', {'action': 'install', 'version': '2.0.0'})
+        self.assertEqual(status, 400)
+
     def test_theme_saved_independently_of_browser_storage(self):
         status, saved = self.server.post('/api/settings', {'theme': 'dark'})
         self.assertEqual(status, 200)
@@ -736,6 +747,37 @@ class BackupIndexApiTests(unittest.TestCase):
         cls.server.close()
         import shutil
         shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_portable_backup_round_trip(self):
+        def send(data, token, fmt='jfbackup'):
+            request = urllib.request.Request(self.server.base + '/api/import-backup', data=data,
+                                             headers={'X-Token':token, 'X-Backup-Format':fmt})
+            try:
+                with self.server.opener.open(request,timeout=30) as resp:
+                    return resp.status,json.loads(resp.read())
+            except urllib.error.HTTPError as error:
+                return error.code, error.read()
+        original = Path(self.db).read_bytes()
+        status, wb = self.server.post('/api/backup', {'working':True})
+        self.assertEqual(status,200,wb)
+        status, out = self.server.post('/api/backups', {'action':'export','id':wb['id']})
+        self.assertEqual(status,200,out)
+        data = Path(out['path']).read_bytes()
+        self.assertEqual(data[:8],b'JFBACKUP')
+        self.assertEqual(data[64:],Path(wb['path']).read_bytes())
+        before = self.server.get('/api/backups')[1]['records']
+        self.assertEqual(send(data,'wrong')[0],403)
+        for bad in (data[:-1], data[:8]+b'X'+data[9:], data[:-1]+bytes([data[-1]^1]), data[64:]):
+            self.assertEqual(send(bad,self.server.token)[0],400)
+        self.assertEqual(self.server.get('/api/backups')[1]['records'],before)
+        for payload, fmt in ((data,'jfbackup'),(data[64:],'sqlite')):
+            status, item = send(payload,self.server.token,fmt)
+            self.assertEqual(status,200,item)
+            self.assertEqual(item['source'],'imported')
+            self.assertNotEqual(item['id'],wb['id'])
+            self.assertEqual(Path(item['path']).read_bytes(),data[64:])
+        self.assertEqual(Path(self.db).read_bytes(),original)
+        self.assertEqual(self.server.post('/api/backups',{'action':'export','id':'../db'})[0],400)
 
     def test_working_backup_listed_and_deletable(self):
         status, wb = self.server.post('/api/backup', {'working': True})

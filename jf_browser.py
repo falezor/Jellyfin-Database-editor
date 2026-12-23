@@ -28,6 +28,8 @@ import argparse
 import difflib
 import http.client
 import ipaddress
+import jf_backup
+import jf_updates
 import json
 import gzip
 import hashlib
@@ -57,7 +59,7 @@ try:
 except Exception:  # pragma: no cover - only used on Windows
     welev = None
 
-APP_VERSION = '1.0.2'
+APP_VERSION = '1.0.3'
 
 IMG_TYPES = {0: 'Primary', 1: 'Art', 2: 'Backdrop', 3: 'Banner', 4: 'Logo', 5: 'Thumb',
              6: 'Disc', 7: 'Box', 8: 'Screenshot', 9: 'Menu', 10: 'Chapter',
@@ -274,9 +276,10 @@ def cleanup_stale_sessions(max_age=24 * 3600):
 
 
 LOCK = threading.Lock()
+BACKUP_LOCK = threading.RLock()
 NODB_OK = ('/', '/api/info', '/api/priv', '/api/jellyfin', '/api/service', '/api/open', '/api/load', '/api/reload',
            '/api/pick', '/api/history', '/api/settings', '/api/setup', '/api/pickdir', '/api/import-sql', '/api/sqljob',
-           '/api/job', '/api/backups', '/api/pickpath', '/api/openfolder')
+           '/api/job', '/api/backups', '/api/import-backup', '/api/pickpath', '/api/openfolder', '/api/updates')
 
 from i18n import LANGS, LANG_NAMES, TEXT, tr, status_short, status_long, reason_text, set_lang
 
@@ -3390,6 +3393,60 @@ def change_data_dir(path, force=False):
                 'moved': moved, 'reloaded': reloaded, 'reload_error': reload_error}
 
 
+UPDATER = None
+UPDATE_LOCK = threading.Lock()
+ACTIVE_POSTS = 0
+RESTARTING = False
+
+
+def update_blocked():
+    sql = STATE.get('sqljob') or {}
+    if STATE.get('dirty') or STATE.get('loading') or LOCK.locked() or sql.get('phase') not in (None, 'done', 'error'):
+        return True
+    if not BACKUP_LOCK.acquire(blocking=False):
+        return True
+    BACKUP_LOCK.release()
+    return False
+
+
+def api_updates(body):
+    global UPDATER, RESTARTING
+    action = body.get('action', 'status')
+    with UPDATE_LOCK:
+        if UPDATER is None:
+            UPDATER = jf_updates.Updater(APP_VERSION, config_path() + '.updates.json',
+                                         os.path.expanduser('~/Downloads'))
+        updater = UPDATER
+        elevated = getattr(os, 'geteuid', lambda: 1)() == 0 or windows_admin()
+        can_install = updater.kind in jf_updates.INSTALLERS and bool(os.environ.get('JF_QUIT_FILE'))
+        with updater.lock:
+            blocked = update_blocked() or ACTIVE_POSTS > 0
+            if RESTARTING:
+                raise ValueError('Update already in progress')
+            if action == 'preferences' and type(body.get('enabled')) is bool:
+                updater.enabled = body['enabled']
+                updater.save()
+            elif action in ('auto', 'check'):
+                updater.start(action)
+            elif action == 'download' and not elevated:
+                updater.start(action)
+            elif action == 'folder' and updater.path and not elevated:
+                open_folder(str(updater.path.parent))
+            elif action == 'cancel':
+                updater.armed = False
+            elif (action == 'install' and not elevated and updater.phase == 'idle'
+                  and updater.path and can_install
+                  and body.get('version') == updater.asset.get('version')):
+                updater.armed = not blocked
+                if updater.armed and updater.kind == 'windows':
+                    updater.finish()
+                    RESTARTING = True
+            elif action != 'status':
+                raise ValueError('Invalid update request')
+            return dict(updater.status(), elevated=elevated, blocked=blocked, installable=can_install,
+                        restarting=RESTARTING)
+
+
 def api_settings(body):
     body = body or {}
     if 'theme' in body:
@@ -3794,10 +3851,68 @@ def api_backups(params):
     return out
 
 
+def import_backup_file(stream, size, portable=False):
+    folder = backups_dir()
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    rid = stamp + '-' + secrets.token_hex(6)
+    name = 'jellyfin-import-' + rid + '.db'
+    path = os.path.join(folder, name)
+    fd, temp = tempfile.mkstemp(dir=folder, prefix='.import-', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            origin = jf_backup.receive(stream, size, out, folder, portable=portable)
+        length = jf_backup.validate_database(temp)
+        with BACKUP_LOCK:
+            if folder != backups_dir():
+                raise ValueError(tr('e_backup_file_missing'))
+            existing = backups_sync_working()
+            rec = dict(id=rid, ts=time.strftime('%Y-%m-%d %H:%M:%S'), ver='', source='imported',
+                       origin=origin, size=length, file=name)
+            os.replace(temp, path)
+            try:
+                backups_save([rec] + existing)
+            except Exception:
+                os.remove(path)
+                raise
+        return dict(ok=True, path=path, **rec)
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
+
+
+def export_backup_file(rid, history=False):
+    records = history_load() if history else backups_sync_working()
+    rec = next((r for r in records if r.get('id') == rid), None)
+    if not rec:
+        raise ValueError(tr('e_backup_missing'))
+    source = history_file(rec) if history else backup_record_path(rec)
+    folder = backups_dir()
+    parent = HISTORY_DIR if history else backup_record_folder(rec)
+    if not source or os.path.dirname(os.path.realpath(source)) != os.path.realpath(parent):
+        raise ValueError(tr('e_backup_file_missing'))
+    if not os.path.isfile(source) or os.path.islink(source):
+        raise ValueError(tr('e_backup_file_missing'))
+    name = time.strftime('jellyfin-%Y%m%d-%H%M%S-') + secrets.token_hex(4) + '.jfbackup'
+    path = os.path.join(folder, name)
+    fd, temp = tempfile.mkstemp(dir=folder, prefix='.export-', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            size = jf_backup.export_file(source, out, 1)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temp, path)
+        return dict(ok=True, path=path, size=size)
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
+
+
 def api_backups_post(body):
     body = body or {}
     action = body.get('action')
     rid = body.get('id')
+    if action == 'export':
+        return export_backup_file(rid, body.get('history') is True)
     recs = backups_sync_working()
     if action == 'delete':
         rec = next((r for r in recs if r.get('id') == rid), None)
@@ -4310,6 +4425,23 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
+        global ACTIVE_POSTS
+        # Refuse a restart while another tab is changing the working copy,
+        # including requests still reading their body before acquiring LOCK.
+        if urlparse(self.path).path == '/api/updates':
+            return self.handle_post()
+        with UPDATE_LOCK:
+            if RESTARTING:
+                self.send_json({'error': 'Restarting'}, 409)
+                return
+            ACTIVE_POSTS += 1
+        try:
+            self.handle_post()
+        finally:
+            with UPDATE_LOCK:
+                ACTIVE_POSTS -= 1
+
+    def handle_post(self):
         _set_lang(self.headers)
         if not host_ok(self.headers.get('Host')):
             self.send_json({'error': tr('e_bad_host')}, 403)
@@ -4320,7 +4452,7 @@ class Handler(BaseHTTPRequestHandler):
                               '/api/priv', '/api/service', '/api/pick', '/api/settings', '/api/history', '/api/revert',
                               '/api/setup', '/api/pickdir', '/api/import-sql', '/api/backup', '/api/backups', '/api/pickpath',
                               '/api/openfolder', '/api/export', '/api/export-sql', '/api/orphans', '/api/edit',
-                              '/api/bak', '/api/compare'):
+                              '/api/bak', '/api/compare', '/api/import-backup', '/api/updates'):
                 self.send_error(404)
                 return
             if u.path in ('/api/export', '/api/export-sql'):
@@ -4374,11 +4506,26 @@ class Handler(BaseHTTPRequestHandler):
                     os.remove(path)
                 self.send_json({'ok': True, 'label': STATE['label']})
                 return
+            if u.path == '/api/import-backup':
+                self.connection.settimeout(90)
+                self.send_json(import_backup_file(self.rfile, n, self.headers.get('X-Backup-Format') == 'jfbackup'))
+                return
             if u.path == '/api/import-sql':  # dump SQL z komputera (surowe bajty)
                 self.send_json(api_import_sql(self, n))
                 return
             body = json.loads(self.rfile.read(n) or b'{}')
-            if u.path == '/api/delete':
+            if u.path == '/api/updates':
+                if (CFG.get('own_host') not in ('127.0.0.1', 'localhost', '::1')
+                        or not ipaddress.ip_address(self.client_address[0]).is_loopback):
+                    self.send_json({'error': 'Local updates only'}, 403)
+                    return
+                result = api_updates(body)
+                try:
+                    self.send_json(result)
+                finally:
+                    if result['restarting']:
+                        self.server.shutdown()
+            elif u.path == '/api/delete':
                 self.send_json(api_delete(body.get('ids'), bool(body.get('force'))))
             elif u.path == '/api/edit':
                 self.send_json(api_edit(body))
@@ -4417,9 +4564,11 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path == '/api/pickpath':
                 self.send_json(api_pick_path())
             elif u.path == '/api/backup':
-                self.send_json(api_backup(body))
+                with BACKUP_LOCK:
+                    self.send_json(api_backup(body))
             elif u.path == '/api/backups':
-                self.send_json(api_backups_post(body))
+                with BACKUP_LOCK:
+                    self.send_json(api_backups_post(body))
             elif u.path == '/api/orphans':
                 self.send_json(api_orphans(bool(body.get('clean'))))
             else:
@@ -4517,7 +4666,8 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path == '/api/job':
                 self.send_json(api_job())
             elif u.path == '/api/backups':
-                self.send_json(api_backups(p))
+                with BACKUP_LOCK:
+                    self.send_json(api_backups(p))
             elif u.path == '/api/orphans':
                 self.send_json(api_orphans())
             elif u.path == '/img':
@@ -4912,12 +5062,19 @@ def main():
                 pass
         threading.Thread(target=_watch_quit, daemon=True).start()
     try:
-        srv.serve_forever()
+        with srv:
+            srv.serve_forever()
+        if UPDATER and UPDATER.armed and not update_blocked():
+            try:
+                UPDATER.finish()
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                print('Update handoff failed:', exc)
     except (KeyboardInterrupt, SystemExit):
         pass
     finally:
-        srv.server_close()
         cleanup_session()
+    if RESTARTING:
+        return jf_updates.RESTART_EXIT
 
 
 if __name__ == '__main__':

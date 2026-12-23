@@ -1,4 +1,4 @@
-; Jellyfin DB Editor 1.0.2 — Windows x86/x64 machine-wide installer
+; Jellyfin DB Editor 1.0.3 — Windows x86/x64 machine-wide installer
 ; Build with NSIS 3.11 (makensis). Contains both the x64 and x86 portable
 ; payloads and installs the one matching the current Windows architecture.
 
@@ -17,10 +17,10 @@ Unicode true
   !define PAYLOAD_X86 "installer-payload-x86"
 !endif
 !ifndef OUT_FILE
-  !define OUT_FILE "jellyfin-db-editor_1.0.2_windows_x86_x64_setup.exe"
+  !define OUT_FILE "jellyfin-db-editor_1.0.3_windows_x86_x64_setup.exe"
 !endif
 !ifndef APP_VERSION
-  !define APP_VERSION "1.0.2"
+  !define APP_VERSION "1.0.3"
 !endif
 !ifndef ICON_FILE
   !define ICON_FILE ""
@@ -128,8 +128,8 @@ LangString WebViewOfflineUnsupported ${LANG_ENGLISH} "This offline installer con
 LangString WebViewOfflineUnsupported ${LANG_POLISH} "Ten instalator offline zawiera pakiet WebView2 x64. W 32-bitowym Windows użyj instalatora online albo linku do pobrania od Microsoftu."
 LangString SecApp ${LANG_ENGLISH} "Application (required)"
 LangString SecApp ${LANG_POLISH} "Aplikacja (wymagane)"
-LangString SecAppDesc ${LANG_ENGLISH} "Installs Jellyfin DB Editor 1.0.2 and its Start Menu shortcut for all users. The x64 or x86 payload is selected automatically."
-LangString SecAppDesc ${LANG_POLISH} "Instaluje Jellyfin DB Editor 1.0.2 i skrót w menu Start dla wszystkich użytkowników. Wersja x64 lub x86 jest wybierana automatycznie."
+LangString SecAppDesc ${LANG_ENGLISH} "Installs Jellyfin DB Editor 1.0.3 and its Start Menu shortcut for all users. The x64 or x86 payload is selected automatically."
+LangString SecAppDesc ${LANG_POLISH} "Instaluje Jellyfin DB Editor 1.0.3 i skrót w menu Start dla wszystkich użytkowników. Wersja x64 lub x86 jest wybierana automatycznie."
 LangString SecDesktop ${LANG_ENGLISH} "Desktop shortcut"
 LangString SecDesktop ${LANG_POLISH} "Skrót na pulpicie"
 LangString SecDesktopDesc ${LANG_ENGLISH} "Creates a Jellyfin DB Editor shortcut on the desktop."

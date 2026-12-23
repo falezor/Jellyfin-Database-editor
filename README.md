@@ -22,20 +22,20 @@ The plugin requires a local Jellyfin service managed by systemd.
 
 ## Downloads
 
-Version **1.0.2**:
+Version **1.0.3**:
 
 | Package | Download |
 |---|---|
-| Windows online (x64) | [Download the online installer (.exe)](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/jellyfin-db-editor_1.0.2_windows_x86_x64_setup.exe) |
-| Windows offline (x64 WebView2) | [`jellyfin-db-editor_1.0.2_windows_x64_offline_setup.exe`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/jellyfin-db-editor_1.0.2_windows_x64_offline_setup.exe) |
-| Windows portable (x64) | [`jellyfin-db-editor_1.0.2_windows_x64_portable.zip`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/jellyfin-db-editor_1.0.2_windows_x64_portable.zip) |
-| Debian / Ubuntu | [`jellyfin-db-editor_1.0.2.deb`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/jellyfin-db-editor_1.0.2.deb) |
-| Linux AppImage (x86_64) | [`Jellyfin-DB-Editor-1.0.2-x86_64.AppImage`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/Jellyfin-DB-Editor-1.0.2-x86_64.AppImage) |
-| macOS Apple silicon (DMG) | [`Jellyfin-DB-Editor-1.0.2-macOS-arm64.dmg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/Jellyfin-DB-Editor-1.0.2-macOS-arm64.dmg) |
-| macOS Apple silicon (PKG) | [`Jellyfin-DB-Editor-1.0.2-macOS-arm64.pkg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/Jellyfin-DB-Editor-1.0.2-macOS-arm64.pkg) |
-| macOS Intel (DMG) | [`Jellyfin-DB-Editor-1.0.2-macOS-x86_64.dmg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/Jellyfin-DB-Editor-1.0.2-macOS-x86_64.dmg) |
-| macOS Intel (PKG) | [`Jellyfin-DB-Editor-1.0.2-macOS-x86_64.pkg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/Jellyfin-DB-Editor-1.0.2-macOS-x86_64.pkg) |
-| Python source | [`jellyfin-db-editor_1.0.2.zip`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.2/jellyfin-db-editor_1.0.2.zip) |
+| Windows online (x64) | [Download the online installer (.exe)](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.3/jellyfin-db-editor_1.0.3_windows_x86_x64_setup.exe) |
+| Windows offline (x64 WebView2) | [`jellyfin-db-editor_1.0.3_windows_x64_offline_setup.exe`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.3/jellyfin-db-editor_1.0.3_windows_x64_offline_setup.exe) |
+| Windows portable (x64) | [`jellyfin-db-editor_1.0.3_windows_x64_portable.zip`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.3/jellyfin-db-editor_1.0.3_windows_x64_portable.zip) |
+| Debian / Ubuntu | [`jellyfin-db-editor_1.0.3.deb`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.3/jellyfin-db-editor_1.0.3.deb) |
+| Linux AppImage (x86_64) | [`Jellyfin-DB-Editor-1.0.3-x86_64.AppImage`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.3/Jellyfin-DB-Editor-1.0.3-x86_64.AppImage) |
+| macOS Apple silicon (DMG) | [`Jellyfin-DB-Editor-1.0.3-macOS-arm64.dmg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.3/Jellyfin-DB-Editor-1.0.3-macOS-arm64.dmg) |
+| macOS Apple silicon (PKG) | [`Jellyfin-DB-Editor-1.0.3-macOS-arm64.pkg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.3/Jellyfin-DB-Editor-1.0.3-macOS-arm64.pkg) |
+| macOS Intel (DMG) | [`Jellyfin-DB-Editor-1.0.3-macOS-x86_64.dmg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.3/Jellyfin-DB-Editor-1.0.3-macOS-x86_64.dmg) |
+| macOS Intel (PKG) | [`Jellyfin-DB-Editor-1.0.3-macOS-x86_64.pkg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.3/Jellyfin-DB-Editor-1.0.3-macOS-x86_64.pkg) |
+| Python source | [`jellyfin-db-editor_1.0.3.zip`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.3/jellyfin-db-editor_1.0.3.zip) |
 
 Both Windows installers offer optional WebView2 setup and install the editor
 for all users. The online version downloads the runtime from Microsoft. The
@@ -84,6 +84,28 @@ Screenshots:
 
 <img width="948" height="733" alt="Jellyfin DB Editor compare view" src="https://github.com/user-attachments/assets/06b40880-0f75-41b4-8dda-e1a42f63294b" />
 
+## Desktop updates
+
+The local desktop UI checks [public stable releases](https://github.com/falezor/Jellyfin-Database-editor/releases/latest) in the background once every 24 hours while open, or on the next launch. **Settings → Updates** lets you disable this check or check manually. The last result and preference are saved beside the settings file. Checks send no database contents or paths to GitHub.
+
+Click the new version in the top bar to see release notes. Download runs only on request, as a regular user. The editor checks the package size and SHA-256 against GitHub release metadata before saving it in a new folder under `~/Downloads`.
+
+Finish database operations and resolve pending edits first. On Windows choose **Update and restart** and approve UAC. The editor closes, verifies the full installer again, runs it without the wizard, checks the installed version and reopens as the original user. If you cancel UAC, reopen the editor manually. macOS and Debian can open their system installer on normal exit. For portable ZIP, source ZIP and AppImage, close the editor and replace the program manually, keeping your data and settings.
+
+## Exchange backups with Cockpit
+
+In **History**, choose **Export .jfbackup** next to a saved snapshot, manual
+backup or working-copy backup. **Open backup folder** shows the exported file.
+In Cockpit 0.9.1 or later, use **Backups → Import backup**. To transfer a
+backup in the other direction, export it from Cockpit and use **History →
+Import backup** in the desktop app. Both apps also accept standalone SQLite
+backups. Import adds a new copy. Restoring it requires a separate confirmation.
+
+The file contains the entire database, including private account data. It is
+unencrypted. SHA-256 detects corruption but cannot authenticate the sender.
+Use trusted files only. Media files and server settings outside the database
+are excluded. Media paths remain unchanged.
+
 ## Safety
 
 - the original database is only changed by **Upload** or **Revert**,
@@ -114,15 +136,15 @@ The application stores user data outside `Program Files`.
 ### Linux `.deb`
 
 ```bash
-sudo apt install ./jellyfin-db-editor_1.0.2.deb
+sudo apt install ./jellyfin-db-editor_1.0.3.deb
 jellyfin-db-editor
 ```
 
 ### Linux AppImage
 
 ```bash
-chmod +x Jellyfin-DB-Editor-1.0.2-x86_64.AppImage
-./Jellyfin-DB-Editor-1.0.2-x86_64.AppImage
+chmod +x Jellyfin-DB-Editor-1.0.3-x86_64.AppImage
+./Jellyfin-DB-Editor-1.0.3-x86_64.AppImage
 ```
 
 ### macOS

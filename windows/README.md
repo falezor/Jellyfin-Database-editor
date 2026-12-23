@@ -120,15 +120,15 @@ Then build the combined online installer:
 
 ```powershell
 powershell -File windows\build_installer.ps1 `
-  -PayloadX64 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.2_windows_x64_portable" `
-  -PayloadX86 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.2_windows_x86_portable" `
+  -PayloadX64 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.3_windows_x64_portable" `
+  -PayloadX86 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.3_windows_x86_portable" `
   -Makensis "C:\Program Files (x86)\NSIS\makensis.exe"
 ```
 
 The result is:
 
 ```text
-%USERPROFILE%\Downloads\jellyfin-db-editor_1.0.2_windows_x86_x64_setup.exe
+%USERPROFILE%\Downloads\jellyfin-db-editor_1.0.3_windows_x86_x64_setup.exe
 ```
 
 Build the x64 offline installer (includes the Microsoft WebView2 Standalone
@@ -136,15 +136,15 @@ Runtime for offline installation):
 
 ```powershell
 powershell -File windows\build_installer.ps1 -Offline `
-  -PayloadX64 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.2_windows_x64_portable" `
-  -PayloadX86 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.2_windows_x86_portable" `
+  -PayloadX64 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.3_windows_x64_portable" `
+  -PayloadX86 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.3_windows_x86_portable" `
   -Makensis "C:\Program Files (x86)\NSIS\makensis.exe"
 ```
 
 The offline result is:
 
 ```text
-%USERPROFILE%\Downloads\jellyfin-db-editor_1.0.2_windows_x64_offline_setup.exe
+%USERPROFILE%\Downloads\jellyfin-db-editor_1.0.3_windows_x64_offline_setup.exe
 ```
 
 `build_installer.ps1 -Offline` downloads and signature-verifies

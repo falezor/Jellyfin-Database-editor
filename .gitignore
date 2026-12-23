@@ -34,3 +34,5 @@ windows/webview2/
 /*.AppImage
 /*.pkg
 /*.dmg
+
+*.settings.json.updates.json

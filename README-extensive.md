@@ -1,6 +1,6 @@
 # Jellyfin DB Editor — functional documentation
 
-**Version:** 1.0.2 (2026-12-21)
+**Version:** 1.0.3 (2026-12-23)
 This document describes the program from the user's point of view. It is updated with every release. Changelog: [`Versions.md`](Versions.md) (Polish source: [`Wersje.md`](Wersje.md)). Polish extensive documentation: [`README-extensivePL.md`](README-extensivePL.md).
 
 ---
@@ -439,6 +439,10 @@ The language can be changed in the top menu or on the “Database not loaded” 
 
 ---
 
+### Changes in 1.0.3
+
+See [Desktop updates](README.md#desktop-updates) and [backup exchange with Cockpit](README.md#exchange-backups-with-cockpit). Existing installations need one manual upgrade to enable update checks.
+
 ### Changes in 1.0.2
 
 Right-click a title and choose **Delete** to remove it and its displayed descendants from the working copy. Structural Jellyfin folders, generated views and the UserData placeholder are hidden from editing.
@@ -463,8 +467,8 @@ The chosen theme is saved with the editor settings. Auto is the default. The Win
 
 ## 17. Development and versioning
 
-- Current version: **1.0.2**.
-- Version scheme: `X` - main line / major change, `Y` - new features, `Z` - bugfixes or very small changes. The public main line uses **1.0.x** from 1.0.0; see [`Versions.md`](Versions.md) for release history. The current release is `1.0.2`.
+- Current version: **1.0.3**.
+- Version scheme: `X` - main line / major change, `Y` - new features, `Z` - bugfixes or very small changes. The public main line uses **1.0.x** from 1.0.0; see [`Versions.md`](Versions.md) for release history. The current release is `1.0.3`.
 - Every version has a `vX.Y.Z` tag and a GitHub release with a ZIP asset; changes are listed in [`Versions.md`](Versions.md).
 - Release ZIPs are lightweight: program, UI, README/license and changelogs; test databases, internal analysis and runtime data are excluded.
 - Build a release archive with `python scripts/build_release.py vX.Y.Z`.

@@ -2,6 +2,12 @@
 
 ## 1.0.x
 
+### 1.0.3 (2026-12-23)
+
+- Check public stable releases daily or manually in Settings. Downloads are optional and verified with SHA-256.
+- On installed Windows builds, choose Update and restart. Approve UAC once to run the installer without the wizard and reopen the editor as a regular user.
+- Export and import .jfbackup files in History to exchange working copies with the Cockpit plugin. Import does not restore the live database.
+
 ### 1.0.2 (2026-12-21)
 
 - **Windows services and UAC.** Start and stop the detected Jellyfin service from Connection. Upload, Revert and original-database backup can use one UAC prompt for protected operations. Upload shows a single in-app confirmation before UAC.

@@ -13,7 +13,7 @@ import zipfile
 
 GIT = 'git'
 TOP_FILES = ('.gitattributes', '.gitignore', 'LICENSE', 'jf_browser.py', 'i18n.py',
-             'win_elevation.py')
+             'win_elevation.py', 'jf_backup.py', 'jf_updates.py')
 
 
 def included(path):

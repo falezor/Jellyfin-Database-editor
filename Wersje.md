@@ -2,6 +2,12 @@
 
 ## 1.0.x
 
+### 1.0.3 (2026-12-23)
+
+- W ustawieniach można sprawdzać stabilne wydania codziennie lub ręcznie. Program weryfikuje sumę SHA-256 pobranego pliku.
+- W zainstalowanej wersji Windows wybierz Zaktualizuj i uruchom ponownie. Po zgodzie UAC instalator pracuje bez kreatora, a edytor wraca do trybu USER.
+- Historia pozwala eksportować i importować pliki .jfbackup zgodne z wtyczką Cockpit. Import nie przywraca bazy serwera.
+
 ### 1.0.2 (2026-12-21)
 
 - **Usługi Windows i UAC.** Wykrytą usługę Jellyfin można uruchomić lub zatrzymać z okna Połączenie. Upload, Przywracanie i backup oryginału mogą wykonać operacje chronione po jednym monicie UAC. Upload pokazuje jedno potwierdzenie w aplikacji przed UAC.

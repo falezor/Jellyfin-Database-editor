@@ -30,6 +30,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 APP = "jellyfin-db-editor"
+from jf_updates import RESTART_EXIT
 SELFTEST = os.environ.get("JF_WEBVIEW_SELFTEST") == "1"
 LOGF = None
 LOG_PATH = None
@@ -313,13 +314,20 @@ def run_control_window(url: str, proc: subprocess.Popen, quit_file: Path,
                command=root.destroy).pack(anchor="e", pady=(10, 0))
 
     root.protocol("WM_DELETE_WINDOW", root.destroy)
+    def watch_update():
+        if proc.poll() == RESTART_EXIT:
+            root.destroy()
+        else:
+            root.after(350, watch_update)
+
+    root.after(350, watch_update)
     try:
         root.mainloop()
     finally:
         stop_server(proc, quit_file)
 
 
-def run_native(url: str):
+def run_native(url: str, proc):
     """Return (status, detail): ok | missing_webview2 | fallback."""
     version = webview2_version()
     if version is None:
@@ -397,6 +405,10 @@ def run_native(url: str):
         def closed():
             state["closed"] = True
 
+        def watch_update():
+            if proc.wait() == RESTART_EXIT and not state["closed"]:
+                window.destroy()
+
         try:
             window.events.loaded += loaded
             window.events.closed += closed
@@ -416,6 +428,7 @@ def run_native(url: str):
         timer = threading.Timer(20.0, timed_out)
         timer.daemon = True
         timer.start()
+        threading.Thread(target=watch_update, daemon=True).start()
         webview.start(
             debug=False,
             private_mode=False,
@@ -515,7 +528,9 @@ def main() -> int:
             run_control_window(url, proc, quit_file)
             return 0
 
-        status, detail = run_native(url)
+        status, detail = run_native(url, proc)
+        if proc.poll() == RESTART_EXIT:
+            return 0
         if status == "ok":
             return 0
         if status == "missing_webview2":

@@ -99,6 +99,12 @@ body.leftcollapsed #splitcol{opacity:.85}
 .winbox{background:Canvas;color:CanvasText;border:1px solid var(--b);border-radius:8px;padding:14px 16px 16px;width:min(520px,94vw);display:flex;flex-direction:column;gap:10px;box-shadow:0 10px 40px rgba(0,0,0,.35)}
 #win_settings{padding-top:2.5vh}
 #win_settings .winbox{width:min(1000px,96vw);max-height:none}
+#updates [hidden],#updateBadge[hidden]{display:none!important}
+#updates{overflow-wrap:anywhere}
+#updates pre{white-space:pre-wrap;max-height:12em;overflow:auto;font:inherit}
+#updates summary{cursor:pointer}
+#updates progress{width:100%}
+#menubar #updateBadge{background:#0966ba;color:white;border-radius:4px;padding:0 6px}
 .settings-grid{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:10px;align-items:start}
 .settings-col{display:flex;flex-direction:column;gap:10px;min-width:0}
 .settings-sec{display:flex;flex-direction:column;gap:6px;min-width:0;border:1px solid var(--b);border-radius:7px;padding:8px 10px;background:rgba(128,128,128,.035)}
@@ -179,6 +185,8 @@ details>summary{cursor:pointer;font-weight:500;padding:3px 0}
 .hrec{border-top:1px solid var(--b)}
 .hhead{display:flex;gap:10px;align-items:center;padding:7px 4px;cursor:pointer;font-family:ui-monospace,monospace;font-size:12px}
 .hhead:hover{background:rgba(128,128,128,.12)}
+#win_history .hhead,#win_history .row2{flex-wrap:wrap}
+#win_history #hmsg{overflow-wrap:anywhere;user-select:text}
 .hver{min-width:150px;font-weight:600}
 .hdate{flex:1;opacity:.8}
 .hchg{white-space:nowrap}
@@ -272,6 +280,7 @@ details>summary{cursor:pointer;font-weight:500;padding:3px 0}
   <span id="topright">
     <span id="topmode" class="__PRIV_CLASS__">__PRIV_LABEL__</span>
     <span id="langnow"></span>
+    <button id="updateBadge" hidden></button>
     <span id="version">__VERSION__</span>
   </span>
 </div></div>
@@ -351,6 +360,19 @@ details>summary{cursor:pointer;font-weight:500;padding:3px 0}
         <button id="export" data-i18n="export_btn">⬇ Eksportuj kopię roboczą (.db)</button>
         <span style="opacity:.65;font-size:12px" data-i18n="export_warn">Plik zawiera całą bazę, także konta i hashe haseł. Nie udostępniaj go.</span>
       </section>
+      <section id="updates" class="settings-sec">
+        <b class="secname" data-i18n="upd_title"></b>
+        <label><input id="updAuto" type="checkbox" disabled> <span data-i18n="upd_auto"></span></label>
+        <small id="updLast"></small>
+        <div id="updStatus" role="status"></div>
+        <details id="updNotes" hidden><summary data-i18n="upd_notes"></summary><pre></pre></details>
+        <small id="updFile"></small>
+        <progress id="updProgress" hidden></progress>
+        <button id="updCheck" data-i18n="upd_check"></button>
+        <button id="updDownload" data-i18n="upd_download" hidden></button>
+        <button id="updFolder" data-i18n="upd_folder" hidden></button>
+        <button id="updInstall" hidden></button>
+      </section>
     </div>
     <div class="settings-col">
       <section class="settings-sec">
@@ -391,6 +413,8 @@ details>summary{cursor:pointer;font-weight:500;padding:3px 0}
   <div id="blist"></div>
   <div class="row2">
     <button id="histbackup" class="hrev" data-i18n="backup_btn" data-i18n-title="backup_manual_note">Backup</button>
+    <button id="backupImport" class="hrev" data-i18n="backup_import" data-i18n-title="backup_trust"></button>
+    <input id="backupFile" type="file" accept=".jfbackup,.db,.sqlite,.sqlite3,.bak" hidden>
     <button id="bopenroot" class="hrev" data-i18n="open_backup_folder" data-i18n-title="open_backup_folder_tip">Otwórz folder backupów</button>
     <button id="bopenwork" class="hrev" data-i18n="open_working_folder" data-i18n-title="open_working_folder_tip">Otwórz folder kopii roboczych</button>
   </div>
@@ -600,6 +624,7 @@ async function setLang(l){
   LANG=l; localStorage.setItem('jfb_lang',l);
   $('#langnow').textContent=LANG.toUpperCase();
   applyI18n(); renderLangMenu(); renderNodbLangs(); renderTopMode();
+  renderUpdates();
   if(window._cmpResult&&getComputedStyle($('#win_compare')).display==='flex')renderCompare(window._cmpResult);
   if(lastInfo) showNoDb(lastInfo);
   renderMode(); updateTop(); if(jfLast) renderJf(jfLast);
@@ -1155,6 +1180,7 @@ $('#dl').onclick=()=>{
 };
 $('#probs').onclick=openProblems;
 async function loadSettingsForm(){
+  updates('status');
   try{
     const d=await j('/api/history');
     $('#hmax').value=d.limit;
@@ -1278,6 +1304,43 @@ async function openHistory(){
   }
   catch(e){ if($('#blist'))$('#blist').textContent=t('history_err',{err:e.message||e}); }
 }
+function exportBackupButton(record,history){
+  const btn=el('button','hrev',t('backup_export'));
+  btn.disabled=record.exists===false;
+  btn.title=t('export_warn');
+  btn.onclick=async ev=>{
+    ev.stopPropagation();
+    if(!confirm(t('export_warn')+'\n\n'+t('backup_export')+'?'))return;
+    const msg=$('#hmsg');
+    btn.disabled=true;
+    msg.className='dstat';msg.textContent=t('loading');
+    try{
+      const {ok,t:result}=await post('/api/backups',{action:'export',id:record.id,history});
+      if(!ok)throw Error(result.error||'error');
+      msg.className='ok';msg.textContent=t('backup_done',{path:result.path});
+    }catch(e){msg.className='miss';msg.textContent=t('backup_failed',{err:e.message});}
+    finally{btn.disabled=false;}
+  };
+  return btn;
+}
+$('#backupImport').onclick=()=>$('#backupFile').click();
+$('#backupFile').onchange=async ev=>{
+  const file=ev.target.files[0];ev.target.value='';
+  if(!file||!confirm(t('backup_trust')+'\n\n'+file.name))return;
+  const msg=$('#hmsg');
+  msg.className='dstat';msg.textContent=t('loading');
+  $('#backupImport').disabled=true;busyStart();
+  try{
+    const response=await fetch('/api/import-backup',{method:'POST',headers:{
+      'X-Token':TOKEN,'X-Lang':LANG,'X-Backup-Format':/\.jfbackup$/i.test(file.name)?'jfbackup':'sqlite'
+    },body:file});
+    const result=await response.json();
+    if(!response.ok)throw Error(result.error||'error');
+    msg.className='ok';msg.textContent=t('backup_imported')+' · '+result.path;
+    const data=await j('/api/backups');renderBackups(data);renderBackupDirs(data);
+  }catch(e){msg.className='miss';msg.textContent=t('backup_failed',{err:e.message});}
+  finally{$('#backupImport').disabled=false;busyEnd();}
+};
 function renderHistory(d){
   $('#hcount').textContent=t('history_count',{n:d.records.length});
   const box=$('#hlist'); box.innerHTML='';
@@ -1301,7 +1364,7 @@ function renderHistory(d){
     rb.disabled=r.exists===false;
     rb.title=r.exists===false?t('history_missing'):t('revert');
     rb.onclick=async ev=>{ev.stopPropagation(); await revertHistory(r)};
-    head.append(rb, el('span','hchev','▸'));
+    head.append(exportBackupButton(r,true),rb, el('span','hchev','▸'));
     const body=el('div','hbody');
     rec.append(head,body);
     head.onclick=async()=>{
@@ -1323,7 +1386,8 @@ function renderBackups(d){
     head.append(el('span','hver',r.ver?('Jellyfin '+r.ver):t('history_unknown_ver')));
     head.append(el('span','hdate',r.ts||''));
     head.append(el('span','dstat',t('backup_size',{mb:Math.round((r.size||0)/1048576*10)/10})));
-    if(r.source) head.append(el('span','dstat',t(r.source==='working'?'backup_source_working':'backup_source_original')));
+    if(r.source==='imported')head.append(el('span','dstat',t('backup_imported')+' · '+r.origin));
+    else if(r.source) head.append(el('span','dstat',t(r.source==='working'?'backup_source_working':'backup_source_original')));
     if(r.path)head.title=r.path;
     const revBtn=el('button','hrev',t('revert'));
     revBtn.disabled=r.exists===false;
@@ -1340,7 +1404,7 @@ function renderBackups(d){
       m.className='ok';m.textContent=t('backup_deleted',{path:rr.path||r.file||''});
       try{renderBackups(await j('/api/backups'))}catch(e){}
     };
-    head.append(revBtn, delBtn, el('span','hchev','▸'));
+    head.append(exportBackupButton(r,false),revBtn, delBtn, el('span','hchev','▸'));
     const body=el('div','hbody');
     rec.append(head,body);
     head.onclick=async()=>{
@@ -2334,5 +2398,70 @@ $('#setsave').onclick=async()=>{
   $('#setmsg').textContent='';
   boot();
 };
+let updateState=null,updateTimer,updateQueue=Promise.resolve();
+function renderUpdates(){
+  const s=updateState;if(!s)return;
+  const busy=s.phase!=='idle'||s.restarting,ready=!!s.path;
+  const badge=$('#updateBadge');
+  badge.hidden=!s.available;
+  badge.textContent='↑ '+s.latest;
+  badge.title=t('upd_title');
+  $('#updAuto').disabled=false;
+  $('#updAuto').checked=s.enabled;
+  $('#updLast').textContent=s.last?t('upd_last')+' · '+new Date(s.last*1000).toLocaleString(LANG):'';
+  const msg=s.restarting?'restarting':busy?s.phase:s.error==='invalid'?'invalid':s.error?'error':s.armed?'armed':s.available?
+    (s.elevated?'user':!s.name?'missing':ready?(s.installable?'verified':'manual'):'available'):s.latest?'current':'';
+  $('#updStatus').textContent=[msg?t('upd_'+msg):'',s.available?'v'+s.latest:'',s.saved?'':t('upd_save')].filter(Boolean).join(' · ');
+  $('#updNotes').hidden=!s.available||!s.notes;
+  $('#updNotes pre').textContent=s.notes||'';
+  $('#updFile').textContent=s.path||(s.name?s.name+' · '+(s.size/1048576).toFixed(2)+' MiB':'');
+  $('#updCheck').disabled=busy||s.armed;
+  $('#updDownload').hidden=!s.available||!s.name||ready||s.elevated;
+  $('#updDownload').disabled=busy;
+  $('#updProgress').hidden=s.phase!=='downloading';
+  $('#updProgress').max=s.size||1;
+  $('#updProgress').value=s.done||0;
+  $('#updFolder').hidden=!ready;
+  $('#updInstall').hidden=!ready||!s.installable||s.elevated;
+  $('#updInstall').disabled=busy;
+  $('#updInstall').textContent=t(s.armed?'cancel':s.kind==='windows'?'upd_restart':'upd_install');
+}
+function updates(action,extra={}){
+  updateQueue=updateQueue.then(async()=>{
+    clearTimeout(updateTimer);
+    try{
+      const r=await fetch('/api/updates',{method:'POST',headers:{'Content-Type':'application/json','X-Token':TOKEN,'X-Lang':LANG},
+        body:JSON.stringify({action,...extra})});
+      if(r.status===403){$('#updates').hidden=true;return}
+      if(!r.ok)throw Error();
+      const s=updateState=await r.json();
+      renderUpdates();
+      if(s.restarting){document.body.inert=true;return}
+      if(action==='install'&&s.blocked)$('#updStatus').textContent=t('upd_blocked');
+      if(s.phase!=='idle')updateTimer=setTimeout(()=>updates('status'),500);
+      else if(s.enabled&&!s.armed)updateTimer=setTimeout(()=>updates('auto'),Math.min(86400000,Math.max(1000,s.last*1000+86401000-Date.now())));
+    }catch{
+      renderUpdates();
+      $('#updStatus').textContent=t('upd_error');
+      updateTimer=setTimeout(()=>updates('status'),60000);
+    }
+  });
+  return updateQueue;
+}
+$('#updateBadge').onclick=()=>{$('#m_settings').click();$('#updates').scrollIntoView({block:'nearest'})};
+$('#updAuto').onchange=e=>updates('preferences',{enabled:e.target.checked});
+$('#updCheck').onclick=()=>updates('check');
+$('#updDownload').onclick=()=>updates('download');
+$('#updFolder').onclick=()=>updates('folder');
+$('#updInstall').onclick=async()=>{
+  if(updateState.armed)return updates('cancel');
+  const version=updateState.latest;
+  const restart=updateState.kind==='windows';
+  const label=t(restart?'upd_restart':'upd_install');
+  if(await askModal({title:t('upd_title'),text:(restart?t('upd_restart_note'):label+'?')+'\n'+updateState.name,
+    buttons:[{label:t('cancel'),value:'cancel'},{label,value:'go',primary:true}]})==='go')
+    updates('install',{version});
+};
 boot();
+updates('auto');
 </script></body></html>

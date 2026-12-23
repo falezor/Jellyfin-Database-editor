@@ -17,6 +17,7 @@ import socket
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 import urllib.request
 import webbrowser
@@ -98,10 +99,14 @@ def find_opt(args, name):
 
 def start_server(core_args):
     env = dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUTF8='1', PYTHONUNBUFFERED='1')
+    quit_dir = tempfile.TemporaryDirectory(prefix='jf-editor-')
+    atexit.register(quit_dir.cleanup)
+    env['JF_QUIT_FILE'] = os.path.join(quit_dir.name, 'quit')
     proc = subprocess.Popen([sys.executable, APP, '--no-browser'] + core_args,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, encoding='utf-8', errors='replace',
                             bufsize=1, env=env)
+    proc.quit_file = env['JF_QUIT_FILE']
     state = {'url': None, 'tail': []}
 
     def pump():
@@ -147,6 +152,13 @@ def wait_server(proc, state, timeout=30):
 def stop_server(proc):
     if proc.poll() is not None:
         return
+    try:
+        with open(proc.quit_file, 'a'):
+            pass
+        proc.wait(timeout=5)
+        return
+    except (OSError, subprocess.TimeoutExpired):
+        pass
     proc.terminate()
     try:
         proc.wait(timeout=5)

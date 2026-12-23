@@ -1,6 +1,6 @@
 # jf_browser — dokumentacja projektu
 
-Stan na 21 grudnia 2026, **wersja 1.0.2** (lokalne repo git).
+Stan na 23 grudnia 2026, **wersja 1.0.3** (lokalne repo git).
 
 Pliki programu:
 
@@ -359,6 +359,28 @@ Wykonane na kopii bazy użytkownika (2 tabele) oraz w przeglądarce (Chromium w 
 
 **Niesprawdzone:** prawdziwe `sudo`/`systemctl`/Docker w tej sesji, systemd automount, operacje administracyjne na macOS, wydajność na bardzo dużych bazach (>1 GB), miniatury z prawdziwych folderów w trybie ADMIN, realny skan portów na Linuksie (logika równoległa sprawdzona na makiecie). Sterowanie usługą i monity UAC sprawdzono w testowych wersjach Windows.
 
+### Zmiany w 1.0.3
+
+### Aktualizacje aplikacji desktopowej
+
+W **Ustawienia → Aktualizacje** można wyłączyć domyślne sprawdzanie co 24 godziny lub użyć przycisku **Sprawdź teraz**. Kontrola działa w tle przy otwartym edytorze lub po kolejnym uruchomieniu. Wynik i preferencje są zapisywane obok ustawień programu. Edytor odpytuje wyłącznie [publiczne stabilne wydania](https://github.com/falezor/Jellyfin-Database-editor/releases/latest). Do GitHuba nie wysyła bazy ani jej ścieżek.
+
+Kliknij numer nowszej wersji na górnym pasku, aby zobaczyć opis zmian. Pobieranie wymaga zwykłego konta i kliknięcia **Pobierz aktualizację**. Edytor sprawdza rozmiar i sumę SHA-256 z metadanych GitHuba. Plik zostaje w osobnym podfolderze `~/Downloads`.
+
+Najpierw zakończ operacje i zapisz lub odrzuć oczekujące zmiany. W zainstalowanej wersji Windows wybierz **Zaktualizuj i uruchom ponownie** i zaakceptuj UAC. Po zamknięciu edytora program pomocniczy sprawdza ponownie sumę pełnego instalatora, uruchamia go bez kreatora, weryfikuje zainstalowaną wersję i otwiera edytor jako zwykły użytkownik. Po anulowaniu UAC uruchom edytor ręcznie. Na macOS i Debianie można zlecić otwarcie instalatora przy zamknięciu okna. W przypadku portable, ZIP ze źródłami i AppImage po zamknięciu edytora podmień program ręcznie, zachowując dane i ustawienia.
+
+### Wymiana backupów z Cockpitem
+
+W **Historii** wybierz **Eksportuj .jfbackup** przy zapisanej kopii.
+Program zapisze plik w głównym folderze backupów i wyświetli ścieżkę.
+Wtyczka Cockpit od wersji 0.9.1 pozwala go wczytać przez **Importuj backup**.
+W drugą stronę użyj eksportu we wtyczce i wybierz **Historia → Importuj backup**
+w aplikacji. Zaimportowany plik pojawi się na liście ręcznych kopii.
+Przywrócenie wymaga osobnego potwierdzenia. Ścieżki do mediów nie są konwertowane.
+
+Plik zawiera pełną bazę, w tym prywatne dane kont. Nie jest zaszyfrowany.
+Suma SHA-256 wykrywa uszkodzenia. Importuj tylko pliki z zaufanego źródła.
+
 ### Zmiany w 1.0.2
 
 Prawy przycisk myszy i **Usuń** usuwają tytuł razem z jego pozycjami w drzewie z kopii roboczej. Foldery strukturalne, generowane widoki Jellyfina i rekord zastępczy UserData są ukryte w widokach edycji.
@@ -384,4 +406,4 @@ Przenośne EXE i instalatory NSIS są opisane w [dokumentacji Windows](windows/R
 
 ## 19. Wersjonowanie
 
-Schemat **X.Y.Z**: `X` — główna linia / duża zmiana, `Y` — dodanie funkcji, `Z` — poprawka lub bardzo mała zmiana (np. `0.7.1`). Publiczna linia main używa **1.0.x** od 1.0.0; historia wydań znajduje się w `Wersje.md`. Każda zmiana = nowy commit i **nowy tag** `vX.Y.Z` (tagi są niezmienne; commity nigdy nie są usuwane; dokumentacja bez osobnego tagu). Każda wersja ma też **release GitHub z ZIP-em**. ZIP release zawiera program, UI, README/licencję i changelogi; bez testowych baz, analizy i danych runtime. Paczkę buduje `python scripts/build_release.py vX.Y.Z`. Bieżące wydanie to `1.0.2`.
+Schemat **X.Y.Z**: `X` — główna linia / duża zmiana, `Y` — dodanie funkcji, `Z` — poprawka lub bardzo mała zmiana (np. `0.7.1`). Publiczna linia main używa **1.0.x** od 1.0.0; historia wydań znajduje się w `Wersje.md`. Każda zmiana = nowy commit i **nowy tag** `vX.Y.Z` (tagi są niezmienne; commity nigdy nie są usuwane; dokumentacja bez osobnego tagu). Każda wersja ma też **release GitHub z ZIP-em**. ZIP release zawiera program, UI, README/licencję i changelogi; bez testowych baz, analizy i danych runtime. Paczkę buduje `python scripts/build_release.py vX.Y.Z`. Bieżące wydanie to `1.0.3`.
