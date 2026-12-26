@@ -15,9 +15,23 @@ The plugin requires a local Jellyfin service managed by systemd.
 [Download the GUI or CLI installer](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/latest)
 
 ## Desktop preview
-#Windows version, should be the same +- on other systems, functionality and file search works differently.
+Windows/ubuntu version, should be the same +- on other systems, functionality and file search works differently.
 
 <img width="1917" height="1029" alt="image" src="https://github.com/user-attachments/assets/f610c610-540a-4f61-b0ca-129047df4c5c" />
+
+<img width="1657" height="901" alt="image" src="https://github.com/user-attachments/assets/15a2e91e-18c7-40ad-8e69-963768d8890c" />
+
+<img width="311" height="359" alt="image" src="https://github.com/user-attachments/assets/33f29a7a-acf3-4102-97c3-793124789994" />
+
+<img width="390" height="88" alt="image" src="https://github.com/user-attachments/assets/02e45722-1d53-405d-a514-3d1e052c6f9a" />
+
+<img width="954" height="398" alt="image" src="https://github.com/user-attachments/assets/910e8b84-2c53-4964-9738-f0ff85f3462e" />
+
+<img width="946" height="741" alt="image" src="https://github.com/user-attachments/assets/e9b21352-0014-4322-a987-00d4cbd13db7" />
+
+<img width="452" height="329" alt="image" src="https://github.com/user-attachments/assets/1fab641c-537d-4cf2-be2e-bbf9424b559e" />
+
+<img width="395" height="196" alt="image" src="https://github.com/user-attachments/assets/8773b4f5-8420-47ce-b85f-fb95cadcd71f" />
 
 <img width="1003" height="809" alt="image" src="https://github.com/user-attachments/assets/0d06799f-2d9e-4ec6-8632-d8fda68f7298" />
 
