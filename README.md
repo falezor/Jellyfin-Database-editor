@@ -1,48 +1,19 @@
 # Jellyfin DB Editor
 
-A local viewer and cleaner for Jellyfin's `jellyfin.db`. It runs a small HTTP
-server on `127.0.0.1` and opens a native desktop window (WebView2 on Windows,
-GTK/WebKit on Linux, WKWebView on macOS) or the default browser. The original database and
-media files stay untouched until you explicitly use **Upload** or **Revert**.
+Browse and repair your local Jellyfin database (`jellyfin.db`) on Windows, Linux or macOS.
+Find missing media, fix metadata and compare changes on a working copy before
+you apply them to Jellyfin. **Removing database entries never deletes your media files.**
 
-## Jellyfin DB Editor for Cockpit
-
-Manage Jellyfin directly from your Linux server’s Cockpit panel with
-[Jellyfin DB Editor for Cockpit](https://github.com/falezor/cockpit-jellyfin-db-editor).
-Browse the library, review edits on a private working copy and manage backups.
-The plugin requires a local Jellyfin service managed by systemd.
-
-[Download the GUI or CLI installer](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/latest)
+[Downloads](#downloads) · [Quick start](#quick-start) · [Cockpit plugin](#jellyfin-db-editor-for-cockpit) · [Safety](#safety)
 
 ## Desktop preview
-Windows/ubuntu version, should be the same +- on other systems, functionality and file search works differently.
 
-<img width="1917" height="1029" alt="image" src="https://github.com/user-attachments/assets/f610c610-540a-4f61-b0ca-129047df4c5c" />
+These screenshots show the editor on Windows and Ubuntu. File pickers, drive
+detection and service controls vary by operating system.
 
-<img width="1657" height="901" alt="image" src="https://github.com/user-attachments/assets/15a2e91e-18c7-40ad-8e69-963768d8890c" />
+<img width="1917" height="1029" alt="Jellyfin DB Editor desktop preview 1" src="https://github.com/user-attachments/assets/f610c610-540a-4f61-b0ca-129047df4c5c" />
 
-<img width="311" height="359" alt="image" src="https://github.com/user-attachments/assets/33f29a7a-acf3-4102-97c3-793124789994" />
-
-<img width="390" height="88" alt="image" src="https://github.com/user-attachments/assets/02e45722-1d53-405d-a514-3d1e052c6f9a" />
-
-<img width="954" height="398" alt="image" src="https://github.com/user-attachments/assets/910e8b84-2c53-4964-9738-f0ff85f3462e" />
-
-<img width="946" height="741" alt="image" src="https://github.com/user-attachments/assets/e9b21352-0014-4322-a987-00d4cbd13db7" />
-
-<img width="452" height="329" alt="image" src="https://github.com/user-attachments/assets/1fab641c-537d-4cf2-be2e-bbf9424b559e" />
-
-<img width="395" height="196" alt="image" src="https://github.com/user-attachments/assets/8773b4f5-8420-47ce-b85f-fb95cadcd71f" />
-
-<img width="1003" height="809" alt="image" src="https://github.com/user-attachments/assets/0d06799f-2d9e-4ec6-8632-d8fda68f7298" />
-
-<img width="531" height="362" alt="image" src="https://github.com/user-attachments/assets/caf127e4-ce72-4d99-8490-a0fda46c76de" />
-
-<img width="788" height="370" alt="image" src="https://github.com/user-attachments/assets/c65f7c4e-7c98-453b-bb97-78bbff33fd45" />
-
-<img width="529" height="268" alt="image" src="https://github.com/user-attachments/assets/f2577172-ecd4-40e2-ab11-2e684bbbf537" />
-
-<img width="1106" height="281" alt="image" src="https://github.com/user-attachments/assets/0218386d-270d-408a-9972-ce35bf587c7d" />
-
+<img width="1657" height="901" alt="Jellyfin DB Editor desktop preview 2" src="https://github.com/user-attachments/assets/15a2e91e-18c7-40ad-8e69-963768d8890c" />
 
 ## Downloads
 
@@ -72,41 +43,56 @@ offline version includes the x64 runtime. Windows and macOS packages are unsigne
 | **Windows 10/11 x64** | **Supported** — native WebView2 window or browser fallback |
 | **Linux** | **Supported** — Debian package or x86_64 AppImage with GTK/WebKit, or run the source with a browser |
 | **macOS** | Apple silicon and Intel packages. DMG and PKG tested on Apple silicon. |
-| **Headless server / remote UI** | **Pending** — the current interface is local-desktop oriented; remote/headless access is planned separately |
+| **Remote administration** | Use the [Cockpit plugin](#jellyfin-db-editor-for-cockpit) on Linux with systemd. The desktop app listens only on the local computer. |
 
 ## Features
 
-- browse libraries, item types, series and movies, with search and per-disk filtering,
-- edit basic and advanced metadata (Data JSON, path, hierarchy) from a double-click dialog in the list or series tree,
-- **orphan cleaning for related tables** — preview sample rows, skip `UserData`, and ignore empty/zero-GUID references,
-- **change the program data folder from Settings** — moves history and backups with progress,
-- detect missing files, unmounted or detached disks, duplicates, orphaned items and orphaned rows in related tables,
-- safely delete items from a working copy, with protection for unavailable disks,
-- **Upload** and **Revert** with a backup, version history and schema validation,
-- restore manual backups with the same safeguards as Upload,
-- **backup visibility:** the History window shows the manual-backup and working-copy folders with **Open folder** buttons; working-copy backups are listed alongside original backups and can be restored or deleted,
-- stop Jellyfin automatically before Upload/Restore/original backup, with an optional no-confirmation mode,
-- import/export SQL, export the full database as `.db`, and generate a manual SQL cleanup script,
-- **Compare** tab: compare databases and changes; field-level differences, JSON diff and instance warnings,
-- **8 interface languages**, portable configuration, native window on Windows, Linux and macOS, with browser fallback.
+- **Browse and edit.** Search by title or path and filter by library, item type or disk. Double-click an item in the list or series tree to edit metadata, JSON, paths and hierarchy.
+- **Clean up the library.** Find missing files, duplicates and orphaned items. Review disconnected drives before deleting records. Right-click a title to remove it and its displayed descendants after confirmation.
+- **Check related tables.** Preview orphaned rows, exclude `UserData` and ignore empty or zero-GUID references.
+- **Compare changes.** Compare databases and backups, inspect field and JSON differences and check for warnings about different Jellyfin instances.
+- **Manage Jellyfin.** Detect the server port or enter it manually. While **Connection** is open, the editor retries about every five seconds until Jellyfin responds. On supported installations, it can stop Jellyfin for an upload, restore or backup and restart it afterward.
+- **Check Windows privileges.** The **USER** or **ADMIN** badge shows how the editor is running. Protected operations can request elevation through UAC.
+- **Manage backups.** Save the original database or your working copy. In **History**, compare, restore or delete backups, open their folders and [exchange backups with Cockpit](#exchange-backups-with-cockpit) using `.jfbackup`.
+- **Import and export.** Import or export SQL, save a complete `.db` file or generate a manual SQL cleanup script.
+- **Customize the editor.** Choose from eight interface languages and Auto, Light or Dark themes. Move the data folder, including history and backups, from **Settings**.
+- **Stay up to date.** Check for [stable releases](#desktop-updates) daily or on demand. Installed Windows builds support **Update and restart**.
 
-Screenshots:
+<details>
+<summary>Show 11 more desktop screenshots</summary>
 
-<img width="760" height="629" alt="Jellyfin DB Editor editor dialog" src="https://github.com/user-attachments/assets/feee6aca-7439-40e4-ae2d-d0e7a25b5f05" />
+<img width="311" height="359" alt="Jellyfin DB Editor desktop preview 3" src="https://github.com/user-attachments/assets/33f29a7a-acf3-4102-97c3-793124789994" />
 
-<img width="754" height="770" alt="Jellyfin DB Editor metadata fields" src="https://github.com/user-attachments/assets/723020a4-35b2-4116-b1d0-b221bc8a72c6" />
+<img width="390" height="88" alt="Jellyfin DB Editor desktop preview 4" src="https://github.com/user-attachments/assets/02e45722-1d53-405d-a514-3d1e052c6f9a" />
 
-<img width="400" height="83" alt="Jellyfin DB Editor orphan cleaning" src="https://github.com/user-attachments/assets/46d880c8-e25a-4312-b18c-fdf36c181625" />
+<img width="954" height="398" alt="Jellyfin DB Editor desktop preview 5" src="https://github.com/user-attachments/assets/910e8b84-2c53-4964-9738-f0ff85f3462e" />
 
-<img width="675" height="300" alt="Jellyfin DB Editor upload and history" src="https://github.com/user-attachments/assets/d6df1a98-b39e-4e10-b092-76fefc557477" />
+<img width="946" height="741" alt="Jellyfin DB Editor desktop preview 6" src="https://github.com/user-attachments/assets/e9b21352-0014-4322-a987-00d4cbd13db7" />
 
-<img width="448" height="324" alt="Jellyfin DB Editor connection settings" src="https://github.com/user-attachments/assets/c204bfae-206d-4918-86e6-bdf0b6cd893c" />
+<img width="452" height="329" alt="Jellyfin DB Editor desktop preview 7" src="https://github.com/user-attachments/assets/1fab641c-537d-4cf2-be2e-bbf9424b559e" />
 
-<img width="451" height="212" alt="Jellyfin DB Editor SQL tools" src="https://github.com/user-attachments/assets/64285f7e-215a-4a37-b3ca-3ac9e5171742" />
+<img width="395" height="196" alt="Jellyfin DB Editor desktop preview 8" src="https://github.com/user-attachments/assets/8773b4f5-8420-47ce-b85f-fb95cadcd71f" />
 
-<img width="860" height="666" alt="Jellyfin DB Editor language and theme settings" src="https://github.com/user-attachments/assets/4001eedb-210d-4c04-8456-f574d2bb2257" />
+<img width="1003" height="809" alt="Jellyfin DB Editor desktop preview 9" src="https://github.com/user-attachments/assets/0d06799f-2d9e-4ec6-8632-d8fda68f7298" />
 
-<img width="948" height="733" alt="Jellyfin DB Editor compare view" src="https://github.com/user-attachments/assets/06b40880-0f75-41b4-8dda-e1a42f63294b" />
+<img width="531" height="362" alt="Jellyfin DB Editor desktop preview 10" src="https://github.com/user-attachments/assets/caf127e4-ce72-4d99-8490-a0fda46c76de" />
+
+<img width="788" height="370" alt="Jellyfin DB Editor desktop preview 11" src="https://github.com/user-attachments/assets/c65f7c4e-7c98-453b-bb97-78bbff33fd45" />
+
+<img width="529" height="268" alt="Jellyfin DB Editor desktop preview 12" src="https://github.com/user-attachments/assets/f2577172-ecd4-40e2-ab11-2e684bbbf537" />
+
+<img width="1106" height="281" alt="Jellyfin DB Editor desktop preview 13" src="https://github.com/user-attachments/assets/0218386d-270d-408a-9972-ce35bf587c7d" />
+
+</details>
+
+## Jellyfin DB Editor for Cockpit
+
+Manage Jellyfin directly from your Linux server’s Cockpit panel with
+[Jellyfin DB Editor for Cockpit](https://github.com/falezor/cockpit-jellyfin-db-editor).
+Browse the library, review edits on a private working copy and manage backups.
+The plugin requires a local Jellyfin service managed by systemd.
+
+[Download the GUI or CLI installer](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/latest)
 
 ## Desktop updates
 
@@ -132,23 +118,19 @@ are excluded. Media paths remain unchanged.
 
 ## Safety
 
-- the original database is only changed by **Upload** or **Revert**,
-- deletions happen on a working copy in `<data_dir>/tmp`, removed when the program exits,
-- the pre-Upload backup is taken from the live file, and the new database passes `quick_check`,
-- manual backups are stored in `<data_dir>/backups`; working-copy backups in `<data_dir>/backups/working-copy`,
-- the server listens only on `127.0.0.1`, validates the `Host` header and protects API/image reads with a session cookie or token.
+- Edits and deletions affect a temporary working copy in `<data_dir>/tmp`. Save a working-copy backup before closing the editor if you want to keep unapplied changes.
+- **Upload** replaces the original database with your edited copy. **Restore** replaces it with a saved version or backup. Both check schema compatibility and run SQLite's `quick_check`.
+- The option to back up the original before **Upload** or **Restore** is **on by default**. If you clear it, the editor skips that safety copy.
+- The library editor hides and protects Jellyfin's structural folders, generated views and the placeholder for detached user data. It also guards against deleting records on unavailable drives.
+- Manual backups live in `<data_dir>/backups` and working-copy backups in `<data_dir>/backups/working-copy`.
+- The desktop app runs a local HTTP server on `127.0.0.1`, validates the `Host` header and protects API and image requests with a session cookie or token.
 
 ## Requirements
 
-### Windows
-
-- Windows 10 or 11 (x64),
-- Microsoft Edge WebView2 Runtime for the native window (the installer falls back to the browser if it is missing).
-
-### Linux
-
-- Python 3.10+ and the packages declared by the `.deb`,
-- a graphical desktop for the native GTK/WebKit window; browser mode also works.
+- **Windows 10/11 x64** uses WebView2 for the desktop window. The editor can open in your default browser if the runtime is missing.
+- **Linux** uses GTK/WebKit for the desktop window. The Debian package declares its dependencies. Browser mode is also available.
+- **macOS** uses WKWebView. Choose the package that matches your processor.
+- **From source**, use Python 3.10 or later and a web browser.
 
 ## Quick start
 
@@ -181,7 +163,7 @@ an installation destination.
 
 ```bash
 python3 jf_browser.py
-# http://127.0.0.1:8099
+# Default URL: http://127.0.0.1:8099 (the port can change if busy)
 ```
 
 Optional: `python3 jf_browser.py --db /path/to/jellyfin.db`. On first run, the
