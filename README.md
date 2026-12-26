@@ -15,6 +15,33 @@ detection and service controls vary by operating system.
 
 <img width="1657" height="901" alt="Jellyfin DB Editor desktop preview 2" src="https://github.com/user-attachments/assets/15a2e91e-18c7-40ad-8e69-963768d8890c" />
 
+<details>
+<summary>Show 11 more desktop screenshots</summary>
+
+<img width="311" height="359" alt="Jellyfin DB Editor desktop preview 3" src="https://github.com/user-attachments/assets/33f29a7a-acf3-4102-97c3-793124789994" />
+
+<img width="390" height="88" alt="Jellyfin DB Editor desktop preview 4" src="https://github.com/user-attachments/assets/02e45722-1d53-405d-a514-3d1e052c6f9a" />
+
+<img width="954" height="398" alt="Jellyfin DB Editor desktop preview 5" src="https://github.com/user-attachments/assets/910e8b84-2c53-4964-9738-f0ff85f3462e" />
+
+<img width="946" height="741" alt="Jellyfin DB Editor desktop preview 6" src="https://github.com/user-attachments/assets/e9b21352-0014-4322-a987-00d4cbd13db7" />
+
+<img width="452" height="329" alt="Jellyfin DB Editor desktop preview 7" src="https://github.com/user-attachments/assets/1fab641c-537d-4cf2-be2e-bbf9424b559e" />
+
+<img width="395" height="196" alt="Jellyfin DB Editor desktop preview 8" src="https://github.com/user-attachments/assets/8773b4f5-8420-47ce-b85f-fb95cadcd71f" />
+
+<img width="1003" height="809" alt="Jellyfin DB Editor desktop preview 9" src="https://github.com/user-attachments/assets/0d06799f-2d9e-4ec6-8632-d8fda68f7298" />
+
+<img width="531" height="362" alt="Jellyfin DB Editor desktop preview 10" src="https://github.com/user-attachments/assets/caf127e4-ce72-4d99-8490-a0fda46c76de" />
+
+<img width="788" height="370" alt="Jellyfin DB Editor desktop preview 11" src="https://github.com/user-attachments/assets/c65f7c4e-7c98-453b-bb97-78bbff33fd45" />
+
+<img width="529" height="268" alt="Jellyfin DB Editor desktop preview 12" src="https://github.com/user-attachments/assets/f2577172-ecd4-40e2-ab11-2e684bbbf537" />
+
+<img width="1106" height="281" alt="Jellyfin DB Editor desktop preview 13" src="https://github.com/user-attachments/assets/0218386d-270d-408a-9972-ce35bf587c7d" />
+
+</details>
+
 ## Downloads
 
 Version **1.0.3**:
@@ -57,33 +84,6 @@ offline version includes the x64 runtime. Windows and macOS packages are unsigne
 - **Import and export.** Import or export SQL, save a complete `.db` file or generate a manual SQL cleanup script.
 - **Customize the editor.** Choose from eight interface languages and Auto, Light or Dark themes. Move the data folder, including history and backups, from **Settings**.
 - **Stay up to date.** Check for [stable releases](#desktop-updates) daily or on demand. Installed Windows builds support **Update and restart**.
-
-<details>
-<summary>Show 11 more desktop screenshots</summary>
-
-<img width="311" height="359" alt="Jellyfin DB Editor desktop preview 3" src="https://github.com/user-attachments/assets/33f29a7a-acf3-4102-97c3-793124789994" />
-
-<img width="390" height="88" alt="Jellyfin DB Editor desktop preview 4" src="https://github.com/user-attachments/assets/02e45722-1d53-405d-a514-3d1e052c6f9a" />
-
-<img width="954" height="398" alt="Jellyfin DB Editor desktop preview 5" src="https://github.com/user-attachments/assets/910e8b84-2c53-4964-9738-f0ff85f3462e" />
-
-<img width="946" height="741" alt="Jellyfin DB Editor desktop preview 6" src="https://github.com/user-attachments/assets/e9b21352-0014-4322-a987-00d4cbd13db7" />
-
-<img width="452" height="329" alt="Jellyfin DB Editor desktop preview 7" src="https://github.com/user-attachments/assets/1fab641c-537d-4cf2-be2e-bbf9424b559e" />
-
-<img width="395" height="196" alt="Jellyfin DB Editor desktop preview 8" src="https://github.com/user-attachments/assets/8773b4f5-8420-47ce-b85f-fb95cadcd71f" />
-
-<img width="1003" height="809" alt="Jellyfin DB Editor desktop preview 9" src="https://github.com/user-attachments/assets/0d06799f-2d9e-4ec6-8632-d8fda68f7298" />
-
-<img width="531" height="362" alt="Jellyfin DB Editor desktop preview 10" src="https://github.com/user-attachments/assets/caf127e4-ce72-4d99-8490-a0fda46c76de" />
-
-<img width="788" height="370" alt="Jellyfin DB Editor desktop preview 11" src="https://github.com/user-attachments/assets/c65f7c4e-7c98-453b-bb97-78bbff33fd45" />
-
-<img width="529" height="268" alt="Jellyfin DB Editor desktop preview 12" src="https://github.com/user-attachments/assets/f2577172-ecd4-40e2-ab11-2e684bbbf537" />
-
-<img width="1106" height="281" alt="Jellyfin DB Editor desktop preview 13" src="https://github.com/user-attachments/assets/0218386d-270d-408a-9972-ce35bf587c7d" />
-
-</details>
 
 ## Jellyfin DB Editor for Cockpit
 
