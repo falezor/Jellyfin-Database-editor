@@ -21,12 +21,14 @@ mkdir -p "$PKG/DEBIAN" \
          "$PKG/usr/share/man/man1" \
          "$DOC"
 
-cp jf_browser.py jf_backup.py jf_updates.py i18n.py "$PKG/usr/share/jellyfin-db-editor/"
+cp jf_browser.py jf_backup.py jf_repair.py jf_updates.py i18n.py "$PKG/usr/share/jellyfin-db-editor/"
 cp packaging/webview.py "$PKG/usr/share/jellyfin-db-editor/webview.py"
-cp ui/index.html "$PKG/usr/share/jellyfin-db-editor/ui/index.html"
+cp ui/index.html ui/repair.js "$PKG/usr/share/jellyfin-db-editor/ui/"
 cp README.md README-extensive.md LICENSE "$DOC/"
 chmod 644 "$PKG/usr/share/jellyfin-db-editor/jf_browser.py" \
            "$PKG/usr/share/jellyfin-db-editor/jf_backup.py" \
+           "$PKG/usr/share/jellyfin-db-editor/jf_repair.py" \
+           "$PKG/usr/share/jellyfin-db-editor/ui/repair.js" \
            "$PKG/usr/share/jellyfin-db-editor/jf_updates.py" \
            "$PKG/usr/share/jellyfin-db-editor/i18n.py" \
            "$PKG/usr/share/jellyfin-db-editor/ui/index.html"
@@ -37,6 +39,8 @@ chmod 755 "$PKG/usr/share/jellyfin-db-editor/webview.py"
 # checkout/Linux source tree even when built from a Windows working tree.
 for f in "$PKG/usr/share/jellyfin-db-editor/jf_browser.py" \
          "$PKG/usr/share/jellyfin-db-editor/jf_backup.py" \
+         "$PKG/usr/share/jellyfin-db-editor/jf_repair.py" \
+         "$PKG/usr/share/jellyfin-db-editor/ui/repair.js" \
          "$PKG/usr/share/jellyfin-db-editor/jf_updates.py" \
          "$PKG/usr/share/jellyfin-db-editor/i18n.py" \
          "$PKG/usr/share/jellyfin-db-editor/webview.py" \

@@ -2,6 +2,12 @@
 
 ## 1.0.x
 
+### 1.0.4 (2026-12-28)
+
+- **Naprawa bazy** sprawdza klucze obce na kopii roboczej, przywraca brakujący rekord PLACEHOLDER i pokazuje osierocone wpisy historii oglądania. Ich usunięcie wymusza backup przy wysyłaniu.
+- Eksperymentalne odzyskiwanie historii korzysta z IMDb, TVDB, sezonu i odcinka. Pomija konflikty i nie odtwarza usuniętych pozycji biblioteki.
+- Wzmocniono zabezpieczenia operacji administracyjnych Windows i ograniczono import SQL do tymczasowej bazy.
+
 ### 1.0.3 (2026-12-23)
 
 - W ustawieniach można sprawdzać stabilne wydania codziennie lub ręcznie. Program weryfikuje sumę SHA-256 pobranego pliku.

@@ -1,6 +1,6 @@
 # jf_browser — dokumentacja projektu
 
-Stan na 23 grudnia 2026, **wersja 1.0.3** (lokalne repo git).
+Stan na 28 grudnia 2026, **wersja 1.0.4** (lokalne repo git).
 
 Pliki programu:
 
@@ -26,6 +26,18 @@ Przeglądarka i czyszczarka bazy `jellyfin.db` (SQLite) działająca w przegląd
 Powód powstania: Jellyfin 10.10+ potrafi nie usunąć martwego wpisu (błąd `FOREIGN KEY constraint failed`), a taki wpis blokuje ponowne dodanie plików. Wcześniej robiono to ręcznie poleceniami `sqlite3`.
 
 Program **nie modyfikuje plików mediów** i nie dotyka oryginalnej bazy poza przyciskami Upload/Revert.
+
+### Naprawa bazy
+
+Otwórz kopię roboczą i wybierz **Naprawa bazy**. Przycisk **?** obok wyświetla opis.
+Skan pokazuje naruszenia kluczy obcych, stan systemowego rekordu `PLACEHOLDER` i liczbę osieroconych wpisów `UserData`.
+Domyślnie zaznaczone są dostępne opcje przywrócenia brakującego rekordu oraz usunięcia osieroconej historii.
+**Usunięcie kasuje postęp i status obejrzenia tych wpisów.** Przy wysyłaniu takiej naprawy backup jest obowiązkowy.
+
+Zamiast usuwania możesz eksperymentalnie odzyskać historię jednoznacznie dopasowanych odcinków.
+Dopasowanie wymaga zgodności IMDb, TVDB, sezonu i odcinka. Konflikty i duplikaty są pomijane.
+Naprawa nie przywraca filmów ani odcinków. Sprawdź podsumowanie i zatwierdź zmiany na kopii.
+Wyślij je osobno przez **Upload**. Pozostałe naruszenia wymagają osobnej analizy.
 
 ## 2. Wymagania i uruchomienie
 
@@ -406,4 +418,4 @@ Przenośne EXE i instalatory NSIS są opisane w [dokumentacji Windows](windows/R
 
 ## 19. Wersjonowanie
 
-Schemat **X.Y.Z**: `X` — główna linia / duża zmiana, `Y` — dodanie funkcji, `Z` — poprawka lub bardzo mała zmiana (np. `0.7.1`). Publiczna linia main używa **1.0.x** od 1.0.0; historia wydań znajduje się w `Wersje.md`. Każda zmiana = nowy commit i **nowy tag** `vX.Y.Z` (tagi są niezmienne; commity nigdy nie są usuwane; dokumentacja bez osobnego tagu). Każda wersja ma też **release GitHub z ZIP-em**. ZIP release zawiera program, UI, README/licencję i changelogi; bez testowych baz, analizy i danych runtime. Paczkę buduje `python scripts/build_release.py vX.Y.Z`. Bieżące wydanie to `1.0.3`.
+Schemat **X.Y.Z**: `X` — główna linia / duża zmiana, `Y` — dodanie funkcji, `Z` — poprawka lub bardzo mała zmiana (np. `0.7.1`). Publiczna linia main używa **1.0.x** od 1.0.0; historia wydań znajduje się w `Wersje.md`. Każda zmiana = nowy commit i **nowy tag** `vX.Y.Z` (tagi są niezmienne; commity nigdy nie są usuwane; dokumentacja bez osobnego tagu). Każda wersja ma też **release GitHub z ZIP-em**. ZIP release zawiera program, UI, README/licencję i changelogi; bez testowych baz, analizy i danych runtime. Paczkę buduje `python scripts/build_release.py vX.Y.Z`. Bieżące wydanie to `1.0.4`.

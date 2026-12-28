@@ -2,9 +2,8 @@
 """
 jf_browser.py - przeglądarka i czyszczarka jellyfin.db (tylko filmy i seriale).
 
-Uruchomienie (Upload wymaga sudo i zatrzymanego Jellyfina):
-    sudo systemctl stop jellyfin
-    sudo python3 jf_browser.py
+Uruchomienie (dodatkowe uprawnienia tylko do operacji, które ich wymagają):
+    python3 jf_browser.py
     # przeglądarka otworzy się sama: http://127.0.0.1:8099
 
 Jak to działa (oryginał jest bezpieczny):
@@ -29,6 +28,7 @@ import difflib
 import http.client
 import ipaddress
 import jf_backup
+import jf_repair
 import jf_updates
 import json
 import gzip
@@ -59,7 +59,7 @@ try:
 except Exception:  # pragma: no cover - only used on Windows
     welev = None
 
-APP_VERSION = '1.0.3'
+APP_VERSION = '1.0.4'
 
 IMG_TYPES = {0: 'Primary', 1: 'Art', 2: 'Backdrop', 3: 'Banner', 4: 'Logo', 5: 'Thumb',
              6: 'Disc', 7: 'Box', 8: 'Screenshot', 9: 'Menu', 10: 'Chapter',
@@ -855,10 +855,10 @@ def win_helper_available():
     return bool(os.name == 'nt' and welev is not None)
 
 
-def run_elevated_helper(request_path, result_path):
+def run_elevated_helper(nonce, editor_pid):
     if welev is None:
         return 2
-    return welev.run_helper(request_path, result_path)
+    return welev.run_helper(nonce, editor_pid)
 
 
 def win_app_command():
@@ -1268,7 +1268,7 @@ def open_copy(src, kind='path', label=None):
     old_con, old_tmp = STATE['con'], STATE['tmp']
     STATE.update(con=con, tmp=tmp, src=src, orig=orig, work=work, dirty=0, sig=sig,
                  problems=None, pmap=None, libs=None, roots=[], kind=kind, label=label or src,
-                 nodb_reason=None, unreadable=0, deleted=[], edited=[])
+                 nodb_reason=None, unreadable=0, deleted=[], edited=[], repair=None)
     if old_con:
         old_con.close()
     if old_tmp:
@@ -1307,7 +1307,7 @@ def reset_work():
         except sqlite3.Error:
             STATE['con'] = None
         raise
-    STATE.update(con=con, dirty=0, deleted=[], edited=[], problems=None, pmap=None, libs=None)
+    STATE.update(con=con, dirty=0, deleted=[], edited=[], problems=None, pmap=None, libs=None, repair=None)
 
 
 def q(sql, args=()):
@@ -1650,11 +1650,45 @@ def orphan_samples(con, table, columns, limit=3):
     return out
 
 
+def repair_work(plan):
+    """Caller holds LOCK. Keep a repair separate so a rebase can replay it exactly."""
+    db = STATE['con']
+    if STATE['dirty']:
+        raise ValueError(tr('repair_separate'))
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        try:
+            remaining = jf_repair.apply_repair(db, plan)
+        except ValueError as exc:
+            if str(exc) == 'repairConflict':
+                raise ValueError(tr('repair_separate')) from exc
+            raise
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    STATE.update(repair=dict(plan), dirty=plan['total'], problems=None, pmap=None, libs=None)
+    return {'ok': True, 'remaining': remaining}
+
+
+def api_repair(body):
+    with LOCK:
+        if STATE['con'] is None:
+            raise ValueError(tr('e_no_db'))
+        if not isinstance(body, dict):
+            raise ValueError('Invalid request')
+        if 'plan' in body:
+            return repair_work(body['plan'])
+        return {'report': jf_repair.inspect_repair(STATE['con']), 'pending': bool(STATE['dirty'])}
+
+
 def api_orphans(clean=False):
     removed, remaining = [], []
     with LOCK:
         con = STATE['con']
         if clean:
+            if STATE.get('repair'):
+                raise ValueError(tr('repair_separate'))
             targets = orphan_targets()
             con.execute('BEGIN')
             try:
@@ -2210,6 +2244,8 @@ def api_delete(ids, force=False):
         raise ValueError(tr('e_disk_blocked', disks=lst))
     with LOCK:
         con = STATE['con']
+        if STATE.get('repair'):
+            raise ValueError(tr('repair_separate'))
         con.execute('BEGIN')
         deleted = 0
         try:
@@ -2390,6 +2426,8 @@ def api_edit(body):
         values.append(value)
     with LOCK:
         con = STATE['con']
+        if STATE.get('repair'):
+            raise ValueError(tr('repair_separate'))
         if con.execute(f'SELECT 1 FROM BaseItems WHERE Id=? AND ({SYSTEM_ITEM})', (rid,)).fetchone():
             raise ValueError(tr('e_system_record'))
         if advanced:
@@ -2427,7 +2465,10 @@ def rebase_work():
     if STATE.get('edited'):
         raise RuntimeError(tr('e_rebase_edited'))
     with LOCK:
+        plan = STATE.get('repair')
         open_copy(STATE['src'])
+        if plan and STATE['sig'] is not None:
+            repair_work(plan)
     if STATE['sig'] is None:
         raise RuntimeError(tr('e_changing'))
     if ids:
@@ -2488,6 +2529,9 @@ def api_upload(do_backup, ver='', force_schema=False, manage_service=False):
     rebased = None
     if STATE['sig'] is None or file_sig(src) != STATE['sig']:
         rebased = rebase_work()
+    if (STATE.get('repair') or {}).get('mode') == 'purge':
+        do_backup = True
+        STATE['session_bak'] = None
     st = fs_stat_many([src])[0]
     if not st['e']:
         raise RuntimeError(tr('e_read_src', src=src))
@@ -4047,34 +4091,46 @@ def clean_err(s):
     return '\n'.join(lines)[-600:]
 
 
+def _import_authorizer(action, arg, value, database, trigger):
+    # Authorize parsed statements, including implicit ATTACH from VACUUM INTO.
+    if action in (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH,
+                  sqlite3.SQLITE_CREATE_VTABLE, sqlite3.SQLITE_DROP_VTABLE):
+        return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_PRAGMA and (arg or '').lower() not in (
+            'foreign_keys', 'defer_foreign_keys', 'user_version', 'application_id',
+            'encoding', 'auto_vacuum', 'page_size'):
+        return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_FUNCTION and (value or '').lower() in (
+            'load_extension', 'readfile', 'writefile'):
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
+
+
 def build_sql_db(sqlpath, dbpath):
-    """Odtwarza bazę z dumpu SQL: sqlite3 CLI gdy jest, inaczej strumieniowo w Pythonie."""
+    """Stream plain SQLite statements. Never pass a dump to a command shell."""
     total = max(1, os.path.getsize(sqlpath))
-    exe = shutil.which('sqlite3')
-    if exe:
-        sql_job('import', 0, total)
-        with open(sqlpath, 'rb') as inp:
-            r = subprocess.run([exe, dbpath], stdin=inp, capture_output=True, timeout=7200)
-        if r.returncode != 0:
-            err = clean_err((r.stderr or b'').decode('utf-8', 'replace'))
-            raise RuntimeError(tr('e_sql_failed', err=err or 'sqlite3'))
-        sql_job('import', total, total)
-        return
+    sql_job('import', 0, total)
     con = sqlite3.connect(dbpath, isolation_level=None)
     done = 0
     last = 0
     buf = ''
     try:
-        with open(sqlpath, encoding='utf-8', errors='replace') as f:
+        con.execute('PRAGMA trusted_schema=OFF')
+        con.set_authorizer(_import_authorizer)
+        with open(sqlpath, encoding='utf-8-sig') as f:
             for line in f:
                 done += len(line)
-                buf += line
-                if sqlite3.complete_statement(buf):
-                    con.execute(buf)
-                    buf = ''
-                    if done - last > (1 << 20):
-                        sql_job('import', done, total)
-                        last = done
+                start = 0
+                for end in re.finditer(';', line):
+                    buf += line[start:end.end()]
+                    start = end.end()
+                    if sqlite3.complete_statement(buf):
+                        con.execute(buf)
+                        buf = ''
+                buf += line[start:]
+                if done - last > (1 << 20):
+                    sql_job('import', done, total)
+                    last = done
         if buf.strip():
             con.execute(buf)
         con.commit()
@@ -4115,10 +4171,6 @@ def api_import_sql(h, n):
             magic = f.read(16)
         if magic.startswith(b'SQLite format 3'):
             raise ValueError(tr('e_sql_is_db'))
-        with open(raw, 'rb') as f:
-            probe = f.read(4096)
-        if b'\x00' in probe:
-            raise ValueError(tr('e_not_sql'))
         if magic[:2] == b'\x1f\x8b' or name.lower().endswith('.gz'):
             total = max(1, os.path.getsize(raw))
             sql = raw + '.sql'
@@ -4131,6 +4183,9 @@ def api_import_sql(h, n):
                     dst.write(b)
                     done += len(b)
                     sql_job('unzip', min(done, total), total)
+        with open(sql, 'rb') as f:
+            if b'\x00' in f.read(4096):
+                raise ValueError(tr('e_not_sql'))
         if os.path.exists(db):
             os.remove(db)
         build_sql_db(sql, db)
@@ -4452,7 +4507,7 @@ class Handler(BaseHTTPRequestHandler):
                               '/api/priv', '/api/service', '/api/pick', '/api/settings', '/api/history', '/api/revert',
                               '/api/setup', '/api/pickdir', '/api/import-sql', '/api/backup', '/api/backups', '/api/pickpath',
                               '/api/openfolder', '/api/export', '/api/export-sql', '/api/orphans', '/api/edit',
-                              '/api/bak', '/api/compare', '/api/import-backup', '/api/updates'):
+                              '/api/bak', '/api/compare', '/api/import-backup', '/api/updates', '/api/repair'):
                 self.send_error(404)
                 return
             if u.path in ('/api/export', '/api/export-sql'):
@@ -4569,6 +4624,8 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path == '/api/backups':
                 with BACKUP_LOCK:
                     self.send_json(api_backups_post(body))
+            elif u.path == '/api/repair':
+                self.send_json(api_repair(body))
             elif u.path == '/api/orphans':
                 self.send_json(api_orphans(bool(body.get('clean'))))
             else:
@@ -4615,6 +4672,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(data)
             elif u.path == '/api/info':
                 self.send_json({'src': STATE['src'], 'dirty': STATE['dirty'], 'kind': STATE['kind'], 'label': STATE['label'],
+                                'repair': STATE.get('repair'),
                                 'nodb': STATE['con'] is None,
                                 'platform': platform_name(),
                                 'nodb_reason': (tr(STATE['nodb_reason_key'], **STATE.get('nodb_reason_args', {}))
@@ -4703,7 +4761,8 @@ def html_template():
     global _HTML_CACHE
     if _HTML_CACHE is None:
         with open(html_path(), encoding='utf-8') as f:
-            _HTML_CACHE = f.read()
+            with open(os.path.join(os.path.dirname(html_path()), 'repair.js'), encoding='utf-8') as js:
+                _HTML_CACHE = f.read().replace('/*__REPAIR_JS__*/', js.read())
     return _HTML_CACHE
 
 
@@ -4973,7 +5032,7 @@ def _on_signal(signum, frame):
 def main():
     setup_streams()
     ap = argparse.ArgumentParser()
-    ap.add_argument('--elevated-helper', nargs=2, metavar=('REQUEST', 'RESULT'),
+    ap.add_argument('--elevated-helper', nargs=2, metavar=('CHANNEL', 'EDITOR_PID'),
                     help=argparse.SUPPRESS)
     ap.add_argument('--pick-dialog', choices=('db', 'dir'), help=argparse.SUPPRESS)
     ap.add_argument('--db', default=None,

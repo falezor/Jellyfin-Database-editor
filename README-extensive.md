@@ -1,6 +1,6 @@
 # Jellyfin DB Editor — functional documentation
 
-**Version:** 1.0.3 (2026-12-23)
+**Version:** 1.0.4 (2026-12-28)
 This document describes the program from the user's point of view. It is updated with every release. Changelog: [`Versions.md`](Versions.md) (Polish source: [`Wersje.md`](Wersje.md)). Polish extensive documentation: [`README-extensivePL.md`](README-extensivePL.md).
 
 ---
@@ -23,6 +23,17 @@ The program **never modifies media files**. The original database is only change
 Why it exists: Jellyfin 10.10+ may fail to remove a dead item (for example, `FOREIGN KEY constraint failed`), and such an item blocks re-adding the files. This previously had to be done manually with `sqlite3`.
 
 ---
+
+### Database Repair
+
+Open a working copy and select **Database Repair**. The **?** button explains the tool.
+The scan reports foreign key violations, the system `PLACEHOLDER` and orphaned `UserData` rows.
+Restoring a missing placeholder and deleting orphaned history are selected by default when available.
+**Deletion clears playback progress and watched status for those rows.** Upload requires a backup for deletion.
+
+Alternatively, experimental recovery links unambiguous episode histories using IMDb, TVDB, season and episode.
+It skips duplicates and conflicts. Neither action recreates media items. Review the counts and confirm on the working copy.
+Send the repair separately via **Upload**. Investigate remaining violations separately.
 
 ## 2. Data safety
 
@@ -467,8 +478,8 @@ The chosen theme is saved with the editor settings. Auto is the default. The Win
 
 ## 17. Development and versioning
 
-- Current version: **1.0.3**.
-- Version scheme: `X` - main line / major change, `Y` - new features, `Z` - bugfixes or very small changes. The public main line uses **1.0.x** from 1.0.0; see [`Versions.md`](Versions.md) for release history. The current release is `1.0.3`.
+- Current version: **1.0.4**.
+- Version scheme: `X` - main line / major change, `Y` - new features, `Z` - bugfixes or very small changes. The public main line uses **1.0.x** from 1.0.0; see [`Versions.md`](Versions.md) for release history. The current release is `1.0.4`.
 - Every version has a `vX.Y.Z` tag and a GitHub release with a ZIP asset; changes are listed in [`Versions.md`](Versions.md).
 - Release ZIPs are lightweight: program, UI, README/license and changelogs; test databases, internal analysis and runtime data are excluded.
 - Build a release archive with `python scripts/build_release.py vX.Y.Z`.

@@ -13,6 +13,7 @@ running after the request has been handled.
 from __future__ import annotations
 
 import ctypes
+from contextlib import closing, ExitStack, contextmanager
 import json
 import os
 import re
@@ -20,7 +21,9 @@ import secrets
 import shutil
 import sqlite3
 import subprocess
-import tempfile
+import sys
+import stat
+from pathlib import Path
 import time
 
 IS_WINDOWS = os.name == "nt"
@@ -142,8 +145,12 @@ def local_path(path, exts=None):
     """
     if not isinstance(path, str) or not path.strip():
         raise ValueError("invalid path")
-    raw = os.path.expandvars(path.strip())
-    if not os.path.isabs(raw):
+    raw = path.replace("/", "\\")
+    if (not re.match(r"^[A-Za-z]:\\", raw) or any(
+            not part or part.endswith((" ", ".")) or
+            re.search(r'[\x00-\x1f:*?"<>|]', part) or
+            re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)", part, re.I)
+            for part in raw[3:].split("\\"))):
         raise ValueError("path must be absolute")
     p = os.path.abspath(raw)
     if not os.path.isabs(p):
@@ -156,7 +163,64 @@ def local_path(path, exts=None):
         raise ValueError("alternate data streams are not allowed")
     if exts and not p.lower().endswith(tuple(exts)):
         raise ValueError("unexpected file type")
+    target = Path(p)
+    if ctypes.windll.kernel32.GetDriveTypeW(target.anchor) not in (2, 3):
+        raise ValueError("Expected a local drive")
+    for item in (*reversed(target.parents), target):
+        try:
+            info = item.lstat()
+        except FileNotFoundError:
+            if item == target:
+                break
+            raise
+        if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError("Reparse points are not supported for elevated operations")
+        if item == target and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
+            raise ValueError("Expected a regular database file")
     return p
+
+
+@contextmanager
+def _hold_directories(req):
+    """Keep path components open without FILE_SHARE_DELETE across service stops."""
+    import _winapi as win
+    with ExitStack() as stack:
+        held = set()
+        for key in ("src", "dst", "path", "db", "current"):
+            if not req.get(key):
+                continue
+            target = Path(local_path(req[key]))
+            for folder in reversed(target.parents):
+                if folder in held or folder == folder.parent:
+                    continue
+                # FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+                handle = win.CreateFile(str(folder), 0, 3, win.NULL, win.OPEN_EXISTING,
+                                        0x02000000 | 0x00200000, win.NULL)
+                stack.callback(win.CloseHandle, handle)
+                if folder.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    raise ValueError("Unexpected reparse point")
+                held.add(folder)
+        yield
+
+
+_BAK = re.compile(r"jellyfin\.db-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(?:-\d+)?\.bak", re.I)
+
+
+def _live(path):
+    if os.path.basename(path).lower() != "jellyfin.db" or not os.path.isfile(path):
+        raise ValueError("Expected an existing Jellyfin database")
+    for suffix in ("-wal", "-shm", "-journal"):
+        local_path(path + suffix)
+    return path
+
+
+def _check_database(path):
+    with closing(sqlite3.connect(Path(path).as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='BaseItems'").fetchone():
+            raise ValueError("Expected a Jellyfin database")
+        if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
+            raise ValueError("Invalid replacement database")
 
 
 def service_query(name):
@@ -263,13 +327,12 @@ def service_is_jellyfin(name):
                 except OSError:
                     pass
         text = " ".join(values).lower()
-        if "jellyfin" in text:
+        if name.lower() in ("jellyfinserver", "jellyfin") and "jellyfin" in text:
             return True
+        return bool(re.search(r'[\\/]jellyfin(?:server)?\.exe(?:"|\s|$)', text))
     except OSError:
         pass
-    # The standard installer uses JellyfinServer; keep working even if the
-    # service registry entry cannot be read by this process.
-    return name.lower() in ("jellyfinserver", "jellyfin")
+    return False
 
 
 def find_jellyfin_service():
@@ -311,16 +374,13 @@ def _backup_name(dst):
 
 
 def _copy_sqlite(src, dst):
-    source = sqlite3.connect(src)
-    try:
+    for suffix in ("-wal", "-shm", "-journal"):
+        if os.path.lexists(dst + suffix):
+            raise ValueError("Unexpected backup sidecar")
+    with open(dst, "xb"), closing(sqlite3.connect(Path(src).as_uri() + "?mode=ro", uri=True)) as source:
         source.execute("PRAGMA query_only=ON")
-        target = sqlite3.connect(dst)
-        try:
+        with closing(sqlite3.connect(dst)) as target:
             source.backup(target, pages=2048)
-        finally:
-            target.close()
-    finally:
-        source.close()
 
 
 def _copy_security(src, dst):
@@ -355,12 +415,14 @@ def _install_file(src, dst):
     folder = os.path.dirname(os.path.abspath(dst))
     if not os.path.isdir(folder):
         raise RuntimeError(f"target folder does not exist: {folder}")
-    tmp = dst + ".jfb-tmp-" + secrets.token_hex(4)
+    tmp = dst + ".jfb-tmp-" + secrets.token_hex(16)
+    out = open(tmp, "xb")
     try:
-        shutil.copy2(src, tmp)
-        with open(tmp, "rb+") as f:
-            f.flush()
-            os.fsync(f.fileno())
+        with out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out)
+            out.flush()
+            os.fsync(out.fileno())
+        _check_database(tmp)
         _copy_security(dst, tmp)
         last_error = None
         for attempt in range(20):
@@ -406,13 +468,13 @@ def _prune_backups(dst, keep, current=None):
         return 0
     files = []
     for name in names:
-        if not (name.startswith(prefix) and name.endswith(".bak")):
+        if not (name.startswith(prefix) and _BAK.fullmatch(name)):
             continue
         path = os.path.join(folder, name)
         try:
-            if os.path.isfile(path):
+            if os.path.isfile(path) and local_path(path):
                 files.append((os.path.getmtime(path), path))
-        except OSError:
+        except (OSError, ValueError):
             pass
     files.sort(reverse=True)
     removed = 0
@@ -491,6 +553,11 @@ def helper_handle(req):
             raise ValueError("source and target are the same file")
         if not os.path.isfile(src):
             raise RuntimeError(f"source file does not exist: {src}")
+        _live(dst if op == "install_db" else src)
+        if op == "backup_db" and (os.path.lexists(dst) or not re.fullmatch(
+                r"jellyfin-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d(?:-\d+)?\.db",
+                os.path.basename(dst), re.I)):
+            raise ValueError("Expected a new manual backup")
         service = str(req.get("service") or "")
         if service and not service_is_jellyfin(service):
             raise ValueError("not a Jellyfin service")
@@ -523,13 +590,26 @@ def helper_handle(req):
         src = local_path(req.get("src"), (".db", ".bak", ".db-wal", ".db-shm"))
         dst = local_path(req.get("dst"), (".db", ".bak", ".db-wal", ".db-shm"))
         if op == "install_file" and dst.lower().endswith(".db"):
-            _install_file(src, dst)
+            _install_file(src, _live(dst))
         else:
-            shutil.copy2(src, dst)
+            if op == "install_file":
+                if not _BAK.fullmatch(os.path.basename(dst)) or os.path.basename(src) != "backup.db":
+                    raise ValueError("Invalid backup destination")
+                _live(os.path.join(os.path.dirname(dst), "jellyfin.db"))
+            else:
+                suffix = next((s for s in ("-wal", "-shm") if src.lower().endswith(s)), "")
+                base = src.removesuffix(suffix)
+                if not _BAK.fullmatch(os.path.basename(base)):
+                    _live(base)
+                if os.path.basename(dst).lower() not in {
+                        n + suffix for n in ("jellyfin.db", "live.db", "b.db", "backup.db")}:
+                    raise ValueError("Invalid snapshot destination")
+            with open(src, "rb") as inp, open(dst, "xb") as out:
+                shutil.copyfileobj(inp, out)
         result.update(ok=True)
         return result
     if op == "prune_baks":
-        db = local_path(req.get("db"), (".db",))
+        db = _live(local_path(req.get("db"), (".db",)))
         current = req.get("current") or ""
         if current:
             current = local_path(current, (".bak",))
@@ -541,7 +621,11 @@ def helper_handle(req):
         result.update(ok=True, removed=removed)
         return result
     if op == "remove_file":
-        path = local_path(req.get("path"), (".bak", ".db-wal", ".db-shm", ".jfb-tmp"))
+        path = local_path(req.get("path"), (".bak", ".db-wal", ".db-shm"))
+        if not (_BAK.fullmatch(os.path.basename(path)) or
+                os.path.basename(path).lower() in ("jellyfin.db-wal", "jellyfin.db-shm")):
+            raise ValueError("Not a Jellyfin backup or sidecar")
+        _live(os.path.join(os.path.dirname(path), "jellyfin.db"))
         try:
             os.remove(path)
         except FileNotFoundError:
@@ -551,52 +635,120 @@ def helper_handle(req):
     raise ValueError("unknown operation")
 
 
-def run_helper(request_path, result_path):
-    """Entry point for the elevated process.  Always writes a result file."""
-    nonce = ""
-    result = {"ok": False}
-    try:
-        with open(request_path, encoding="utf-8") as f:
-            req = json.load(f)
-        if isinstance(req, dict):
-            nonce = str(req.get("nonce") or "")
-        result = helper_handle(req)
-    except Exception as exc:
-        result = {"ok": False, "nonce": nonce, "error": str(exc)}
-    try:
-        tmp = result_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(result, f, ensure_ascii=False, indent=1)
-        _copy_security(request_path, tmp)
-        os.replace(tmp, result_path)
-    except OSError:
-        return 1
-    return 0 if result.get("ok") else 1
+def _pipe_name(nonce):
+    if not re.fullmatch(r"[0-9a-f]{32}", nonce):
+        raise ValueError("Invalid channel")
+    return "\\\\.\\pipe\\JellyfinDBEditor-" + nonce
 
 
-def elevation_dir():
-    """Prefer ProgramData so an over-the-shoulder admin can read the request."""
-    candidates = []
-    program_data = os.environ.get("ProgramData") or r"C:\ProgramData"
-    candidates.append(os.path.join(program_data, "JellyfinDBEditor", "elevated"))
-    local = os.environ.get("LOCALAPPDATA")
-    if local:
-        candidates.append(os.path.join(local, "JellyfinDBEditor", "elevated"))
-    candidates.append(os.path.join(tempfile.gettempdir(), "JellyfinDBEditor-elevated"))
-    for folder in candidates:
+def _peer_pid(handle, server):
+    from ctypes import wintypes as w
+    kernel = _win_api()["kernel32"]
+    get_pid = kernel.GetNamedPipeServerProcessId if server else kernel.GetNamedPipeClientProcessId
+    get_pid.argtypes = [w.HANDLE, ctypes.POINTER(w.DWORD)]
+    pid = w.DWORD()
+    if not get_pid(handle, ctypes.byref(pid)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return pid.value
+
+
+def _check_editor(handle, expected_pid):
+    from ctypes import wintypes as w
+    pid = _peer_pid(handle, True)
+    if pid != expected_pid:
+        raise PermissionError("Unexpected editor process")
+    kernel = _win_api()["kernel32"]
+    kernel.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+    kernel.OpenProcess.restype = w.HANDLE
+    kernel.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
+    def image(process_id):
+        proc = kernel.OpenProcess(0x1000, False, process_id)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not proc:
+            raise ctypes.WinError(ctypes.get_last_error())
         try:
-            os.makedirs(folder, exist_ok=True)
-            test = os.path.join(folder, ".write-test")
-            with open(test, "w", encoding="utf-8") as f:
-                f.write("ok")
-            os.remove(test)
-            return folder
-        except OSError:
-            continue
-    raise RuntimeError("no writable elevation directory")
+            size = w.DWORD(32768)
+            path = ctypes.create_unicode_buffer(size.value)
+            if not kernel.QueryFullProcessImageNameW(proc, 0, path, ctypes.byref(size)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            return path.value
+        finally:
+            kernel.CloseHandle(proc)
+
+    # sys.executable can be an App Execution Alias on Microsoft Store Python.
+    if not os.path.samefile(image(pid), image(os.getpid())):
+        raise PermissionError("Editor executable mismatch")
 
 
-def _shell_execute(exe, params, workdir, timeout):
+def _confirm_source_request(req):
+    # For source builds the process image identifies Python, not the script.
+    # Require explicit approval of the concrete operation inside the helper.
+    if getattr(sys, "frozen", False):
+        return
+    details = "\n".join(f"{key}: {req[key]}" for key in
+                        ("op", "service", "src", "dst", "path", "db", "keep", "backup") if key in req)
+    if ctypes.windll.user32.MessageBoxW(None, "Allow this administrator operation?\n\n" + details,
+                                       "Jellyfin DB Editor (Python)", 0x134) != 6:
+        raise PermissionError("Operation cancelled")
+
+
+def run_helper(nonce, editor_pid):
+    """One local JSON exchange. Never read or write a caller-supplied IPC path."""
+    if not IS_WINDOWS or not re.fullmatch(r"[0-9a-f]{32}", nonce) or not editor_pid.isdecimal():
+        return 1
+    import _winapi as win
+    from multiprocessing.connection import PipeConnection
+    try:
+        # SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS prevents impersonation.
+        handle = win.CreateFile(_pipe_name(nonce), win.GENERIC_READ | win.GENERIC_WRITE,
+                                0, win.NULL, win.OPEN_EXISTING,
+                                win.FILE_FLAG_OVERLAPPED | 0x100000, win.NULL)
+        with PipeConnection(handle) as pipe:
+            win.SetNamedPipeHandleState(handle, win.PIPE_READMODE_MESSAGE, None, None)
+            _check_editor(handle, int(editor_pid))
+            if not pipe.poll(15):
+                return 1
+            req = json.loads(pipe.recv_bytes(65536))
+            if not isinstance(req, dict) or req.get("nonce") != nonce:
+                return 1
+            try:
+                with _hold_directories(req):
+                    _confirm_source_request(req)
+                    result = helper_handle(req)
+            except Exception as exc:
+                result = {"ok": False, "nonce": nonce, "error": str(exc)}
+            pipe.send_bytes(json.dumps(result).encode())
+            return 0 if result.get("ok") else 1
+    except (OSError, EOFError, ValueError) as exc:
+        if sys.stderr:
+            print(f"UAC communication failed: {exc}", file=sys.stderr)
+        return 1
+
+
+def _exchange(pipe, process, request, timeout):
+    import _winapi as win
+    from ctypes import wintypes as w
+    kernel = _win_api()["kernel32"]
+    kernel.GetProcessId.argtypes = [w.HANDLE]
+    kernel.GetProcessId.restype = w.DWORD
+    pending = win.ConnectNamedPipe(pipe.fileno(), overlapped=True)
+    try:
+        if win.WaitForMultipleObjects([pending.event, process], False, 30000) != win.WAIT_OBJECT_0:
+            raise TimeoutError("Helper did not connect")
+    finally:
+        pending.cancel()
+        _, error = pending.GetOverlappedResult(True)
+    if error or _peer_pid(pipe.fileno(), False) != kernel.GetProcessId(process):
+        raise PermissionError("Unexpected helper process")
+    pipe.send_bytes(json.dumps(request).encode())
+    if not pipe.poll(timeout):
+        raise TimeoutError("Elevated helper timed out")
+    result = json.loads(pipe.recv_bytes(65536))
+    if not isinstance(result, dict) or result.get("nonce") != request["nonce"]:
+        raise ValueError("Invalid helper response")
+    return result
+
+
+def _shell_execute(exe, params, workdir, timeout, pipe, request):
     """Run exe through UAC and wait.  Returns a small status dict."""
     if not IS_WINDOWS:
         return {"launched": False, "error": "Windows only"}
@@ -633,58 +785,25 @@ def _shell_execute(exe, params, workdir, timeout):
                 "winerror": err}
     handle = info.hProcess
     if not handle:
-        return {"launched": True, "exit_code": 0}
+        return {"ok": False, "error": "Missing helper process handle"}
     try:
-        wait = api["kernel32"].WaitForSingleObject(handle, int(timeout * 1000))
-        if wait == 0x00000102:  # WAIT_TIMEOUT
-            return {"launched": True, "timed_out": True,
-                    "error": "elevated helper timed out"}
-        if wait == 0xFFFFFFFF:  # WAIT_FAILED
-            return {"launched": True, "error": error_text(ctypes.get_last_error())}
-        code = ctypes.c_ulong(0)
-        if not api["kernel32"].GetExitCodeProcess(handle, ctypes.byref(code)):
-            return {"launched": True, "timed_out": False,
-                    "error": error_text(ctypes.get_last_error())}
-        return {"launched": True, "exit_code": int(code.value)}
+        return _exchange(pipe, handle, request, timeout)
     finally:
         api["kernel32"].CloseHandle(handle)
 
 
 def elevate(request, argv_prefix, timeout=300):
-    """Run one helper request through UAC.
-
-    `argv_prefix` is the command that starts this application, e.g.
-    [python.exe, jf_browser.py] in development or [app.exe] when frozen.
-    """
-    if not IS_WINDOWS:
-        raise RuntimeError("Windows only")
-    if not argv_prefix:
-        raise ValueError("empty application command")
+    if not IS_WINDOWS or not argv_prefix:
+        raise RuntimeError("Missing Windows editor command")
+    import _winapi as win
+    from multiprocessing.connection import PipeConnection
     nonce = secrets.token_hex(16)
-    req = dict(request)
-    req["nonce"] = nonce
-    base = elevation_dir()
-    os.makedirs(base, exist_ok=True)
-    folder = tempfile.mkdtemp(prefix="jf-elev-", dir=base)
-    request_path = os.path.join(folder, "request.json")
-    result_path = os.path.join(folder, "result.json")
-    try:
-        with open(request_path, "w", encoding="utf-8") as f:
-            json.dump(req, f, ensure_ascii=False)
+    handle = win.CreateNamedPipe(
+        _pipe_name(nonce),
+        win.PIPE_ACCESS_DUPLEX | win.FILE_FLAG_OVERLAPPED | win.FILE_FLAG_FIRST_PIPE_INSTANCE,
+        win.PIPE_TYPE_MESSAGE | win.PIPE_READMODE_MESSAGE | 0x8,  # PIPE_REJECT_REMOTE_CLIENTS
+        1, 65536, 65536, 0, win.NULL)
+    with PipeConnection(handle) as pipe:
         exe = argv_prefix[0]
-        params = list(argv_prefix[1:]) + ["--elevated-helper", request_path, result_path]
-        run = _shell_execute(exe, params, folder, timeout)
-        try:
-            with open(result_path, encoding="utf-8") as f:
-                result = json.load(f)
-        except (OSError, ValueError):
-            result = {"ok": False, "nonce": nonce,
-                      "error": run.get("error") or "elevated helper produced no result"}
-        if not isinstance(result, dict):
-            result = {"ok": False, "nonce": nonce, "error": "invalid helper response"}
-        if result.get("nonce") != nonce:
-            result = {"ok": False, "nonce": nonce, "error": "invalid helper response"}
-        result.update({k: v for k, v in run.items() if k not in result})
-        return result
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        params = list(argv_prefix[1:]) + ["--elevated-helper", nonce, str(os.getpid())]
+        return _shell_execute(exe, params, os.path.dirname(exe), timeout, pipe, dict(request, nonce=nonce))

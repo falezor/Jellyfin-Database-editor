@@ -86,13 +86,16 @@ other Jellyfin service names).
   elevated operation. This avoids several UAC prompts for one action.
 - Cancelling the UAC prompt leaves the database and the service unchanged.
 - The elevated helper is the same `jellyfin-db-editor.exe` started with the
-  internal `--elevated-helper` argument. It accepts only a fixed request file:
-  service start/stop, database install/backup, and protected `.db`/`.bak` file
-  operations. It never opens a shell and exits after one request.
+  internal `--elevated-helper` argument. The editor and helper verify the
+  process IDs on a one-time local named pipe. The helper also checks the
+  editor executable. Running from Python requires explicit confirmation
+  of the operation because the executable identifies the interpreter.
+  The helper exits after one request.
 - If Jellyfin runs as a tray/portable process without a Windows service, the
   editor cannot stop it automatically. Stop it manually before Upload.
 - The elevated write path accepts local drive paths only (for example
-  `C:\ProgramData\...`); UNC/network database paths are rejected by the helper.
+  `C:\ProgramData\...`). The live file must be named `jellyfin.db`. The
+  helper rejects network paths, reparse points and hard-linked files.
   Stop Jellyfin manually first if you must edit a database on a network share.
 
 The service must be installed as a Windows service for these buttons to
@@ -104,6 +107,11 @@ a console or the tray app is outside the service-control path.
 Official support covers Windows 10 and 11 on x64. The NSIS installer also
 bundles the legacy x86 build for compatibility. It selects the architecture
 automatically. The legacy build is outside the supported platform list.
+
+When preparing a release, list **Windows 10/11 x64** in the README and release
+notes. Keep the existing download filenames. The `x86_x64` part of the online
+installer filename describes its contents. Do not list x86 as a supported
+platform or a pending release test.
 
 Build both payloads first. Build the x64 payload with the normal 64-bit Python;
 build the x86 payload with a 32-bit Python 3.13 environment:
@@ -120,15 +128,15 @@ Then build the combined online installer:
 
 ```powershell
 powershell -File windows\build_installer.ps1 `
-  -PayloadX64 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.3_windows_x64_portable" `
-  -PayloadX86 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.3_windows_x86_portable" `
+  -PayloadX64 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.4_windows_x64_portable" `
+  -PayloadX86 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.4_windows_x86_portable" `
   -Makensis "C:\Program Files (x86)\NSIS\makensis.exe"
 ```
 
 The result is:
 
 ```text
-%USERPROFILE%\Downloads\jellyfin-db-editor_1.0.3_windows_x86_x64_setup.exe
+%USERPROFILE%\Downloads\jellyfin-db-editor_1.0.4_windows_x86_x64_setup.exe
 ```
 
 Build the x64 offline installer (includes the Microsoft WebView2 Standalone
@@ -136,15 +144,15 @@ Runtime for offline installation):
 
 ```powershell
 powershell -File windows\build_installer.ps1 -Offline `
-  -PayloadX64 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.3_windows_x64_portable" `
-  -PayloadX86 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.3_windows_x86_portable" `
+  -PayloadX64 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.4_windows_x64_portable" `
+  -PayloadX86 "$env:USERPROFILE\Downloads\jellyfin-db-editor_1.0.4_windows_x86_portable" `
   -Makensis "C:\Program Files (x86)\NSIS\makensis.exe"
 ```
 
 The offline result is:
 
 ```text
-%USERPROFILE%\Downloads\jellyfin-db-editor_1.0.3_windows_x64_offline_setup.exe
+%USERPROFILE%\Downloads\jellyfin-db-editor_1.0.4_windows_x64_offline_setup.exe
 ```
 
 `build_installer.ps1 -Offline` downloads and signature-verifies

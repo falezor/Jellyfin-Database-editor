@@ -263,7 +263,23 @@ details>summary{cursor:pointer;font-weight:500;padding:3px 0}
 .cmpdiff{white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:11px;background:rgba(128,128,128,.08);border-radius:4px;padding:4px 6px;max-height:220px;overflow:auto;margin-top:3px}
 .cmpdiff .add{color:#3fb950}.cmpdiff .del{color:#e5534b}.cmpdiff .hunk{color:#58a6ff}
 .cmpmsg{font-size:12px;min-height:1.1em}
+#menubar #repairHelp { border:1px solid currentColor; border-radius:50%; padding:0; width:21px; height:21px; flex:none; font:bold 13px/18px sans-serif; cursor:help; }
+#repairTip { position:fixed; z-index:9999; box-sizing:border-box; width:min(340px,92vw); background:#20252b; color:white; border:1px solid #737b85; padding:10px 13px; border-radius:7px; box-shadow:0 4px 16px #0004; font:14px/1.45 system-ui,sans-serif; white-space:normal; }
+#repairDialog { box-sizing:border-box; width:min(500px,94vw); max-height:90vh; overflow:auto; padding:18px; border:1px solid var(--line,var(--b)); border-radius:9px; color:inherit; background:var(--surface,Canvas); font:14px/1.45 system-ui,sans-serif; }
+#repairDialog::backdrop { background:#0008 }
+#repairDialog h2 { font-size:18px; margin:0 0 12px }
+#repairDialog div, #repairDialog footer, #repairDialog label { display:flex; gap:10px; align-items:baseline; margin:7px 0 }
+#repairDialog div { justify-content:space-between }
+#repairDialog label:first-of-type { margin-top:17px }
+#repairDialog input { flex:none; width:auto; margin:0; }
+#repairDialog footer { justify-content:flex-end; margin:18px 0 0; flex-wrap:wrap }
+#repairDialog button { width:auto; padding:7px 12px }
+#repairDialog p { margin:12px 0 0; font-size:13px }
+#repairDialog .repairRisk { border-left:3px solid #da8518; padding:5px 10px; background:#da851814 }
+#repairTip[hidden], #repairDialog [hidden] { display:none!important }
 </style></head><body>
+  <span id="repairTip" role="tooltip" hidden></span>
+  <dialog id="repairDialog" aria-label="Database Repair"></dialog>
 <div id="busy"></div>
 <div id="topbar"><div id="menubar">
   <span id="brand">Jellyfin DB Editor</span>
@@ -272,6 +288,8 @@ details>summary{cursor:pointer;font-weight:500;padding:3px 0}
   <button id="m_history" data-i18n="menu_history">Historia</button>
   <button id="m_sql" data-i18n="menu_sql">SQL</button>
   <button id="m_compare" data-i18n="menu_compare">Porównaj</button>
+  <button type="button" id="repair">Database Repair</button>
+          <button type="button" id="repairHelp" aria-describedby="repairTip">?</button>
   <div id="langwrap">
     <button id="m_lang" data-i18n="menu_languages">Języki ▾</button>
     <div id="langmenu"></div>
@@ -599,6 +617,7 @@ function setCollapsed(c,remember){
   window.addEventListener('resize',()=>{if(!document.body.classList.contains('leftcollapsed'))applyLeftWidth(leftWidth())});
 })();
 function applyI18n(){
+  repairUI.translate();
   document.querySelectorAll('[data-i18n]').forEach(e=>{e.textContent=t(e.dataset.i18n)});
   document.querySelectorAll('[data-i18n-title]').forEach(e=>{e.title=t(e.dataset.i18nTitle)});
   document.querySelectorAll('[data-i18n-ph]').forEach(e=>{e.placeholder=t(e.dataset.i18nPh)});
@@ -1009,8 +1028,21 @@ const post=async(u,body)=>{let r,t={};
   }catch(e){busyEnd();return {ok:false,t:{error:t('conn_error',{err:e})}}}
   busyEnd();
   return {ok:r.ok,t}};
+/*__REPAIR_JS__*/
+const repairUI=createRepair(()=>LANG,async plan=>{
+  const {ok,t:r}=await post('/api/repair',{plan});
+  if(!ok){alert(r.error||t('repair_separate'));return}
+  await refreshStatus();
+  repairUI.review(plan,r.remaining);
+});
+$('#repair').onclick=async()=>{
+  const {ok,t:r}=await post('/api/repair',{});
+  if(!ok){alert(r.error||t('repair_separate'));return}
+  repairUI.scan(r.report,r.pending);
+};
 async function refreshStatus(){
   const i=await j('/api/info'); lastInfo=i;
+  $('#repair').disabled=!!i.nodb;
   if($('#svcauto')&&!svcAutoBusy) $('#svcauto').checked=!!i.service_auto;
   if(!window._bakNoticeShown&&(i.bak_removed||i.bak_failed)){
     window._bakNoticeShown=true;
@@ -1094,11 +1126,11 @@ $('#del').onclick=async()=>{
   await deleteItems(ids,items);
 };
 $('#upload').onclick=async()=>{
-  const i=await j('/api/info'); if(!i.dirty)return; const bk=$('#bk').checked;
+  const i=await j('/api/info'); if(!i.dirty)return; const bk=i.repair?.mode==='purge'||$('#bk').checked;
   await refreshSvc(); await refreshJf(true);
   const managed=i.platform==='windows'&&svcInfo&&svcInfo.kind==='windows';
   const running=managed&&((jfLast&&jfLast.state==='running')||svcInfo.running===true);
-  const summary=t('upload_confirm',{src:i.src,n:i.dirty,bk:bk?t('yes'):t('no_unchecked')});
+  const summary=(i.repair?repairUI.title()+'\n':'')+t('upload_confirm',{src:i.src,n:i.dirty,bk:bk?t('yes'):t('no_unchecked')});
   const choice=await askModal({
     title:t('upload'),
     text:running?summary+'\n\n'+t('win_upload_service_note'):summary,

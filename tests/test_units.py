@@ -723,14 +723,53 @@ class WindowsElevationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             we.helper_handle({'op': 'service_stop', 'nonce': 'c' * 32, 'service': 'Audiosrv'})
 
-    def test_run_helper_writes_error_result(self):
+    def test_helper_rejects_file_protocol_without_writing(self):
         req = os.path.join(self.tmp, 'request.json')
         res = os.path.join(self.tmp, 'result.json')
         with open(req, 'w', encoding='utf-8') as f:
             json.dump({'op': 'ping', 'nonce': 'bad'}, f)
         self.assertEqual(we.run_helper(req, res), 1)
-        with open(res, encoding='utf-8') as f:
-            self.assertFalse(json.load(f)['ok'])
+        self.assertFalse(os.path.exists(res))
+
+    @unittest.skipUnless(we.IS_WINDOWS, 'Windows only')
+    def test_pipe_ping_without_elevation(self):
+        import subprocess
+        import sys
+        code = ("import sys,win_elevation as w; w._confirm_source_request=lambda req: None;"
+                "sys.exit(w.run_helper(*sys.argv[-2:]))")
+        def launch(exe, args, folder, timeout, pipe, req):
+            with subprocess.Popen([exe, '-B', '-c', code, *args], cwd=ROOT) as child:
+                return we._exchange(pipe, int(child._handle), req, 10)
+        with mock.patch.object(we, '_shell_execute', side_effect=launch):
+            self.assertTrue(we.elevate({'op':'ping'}, [sys.executable])['ok'])
+
+    @unittest.skipUnless(we.IS_WINDOWS, 'Windows only')
+    def test_backup_in_custom_folder_and_pipe_identity(self):
+        src = self._db('jellyfin.db', 'original')
+        dst = os.path.join(self.tmp, 'jellyfin-2026-12-26_10-20-30.db')
+        req = dict(op='backup_db', src=src, dst=dst, nonce='b'*32)
+        with we._hold_directories(req):
+            self.assertTrue(we.helper_handle(req)['ok'])
+        we._check_database(dst)
+        with self.assertRaises(ValueError):
+            we.helper_handle(req)
+        with mock.patch.object(we, '_peer_pid', return_value=42), self.assertRaises(PermissionError):
+            we._check_editor(1, 23)
+
+    @unittest.skipUnless(we.IS_WINDOWS, 'Windows only')
+    def test_helper_scopes_operations(self):
+        other = self._db('other.db', 'other')
+        db = self._db('jellyfin.db', 'live')
+        for request in [
+                dict(op='install_db', src=db, dst=other),
+                dict(op='backup_db', src=db, dst=other),
+                dict(op='copy_file', src=db, dst=other),
+                dict(op='remove_file', path=other + '-wal'),
+                dict(op='prune_baks', db=other)]:
+            with self.subTest(request=request), self.assertRaises(ValueError):
+                we.helper_handle(dict(request, nonce='a'*32))
+        with self.assertRaises(ValueError):
+            we.local_path(os.path.join(self.tmp, '..', 'jellyfin.db'))
 
     def test_windows_service_command(self):
         self.assertEqual(j.svc_cmd('windows', 'JellyfinServer', 'stop'),

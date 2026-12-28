@@ -2,6 +2,12 @@
 
 ## 1.0.x
 
+### 1.0.4 (2026-12-28)
+
+- **Database Repair** checks foreign keys on the working copy, restores a missing Jellyfin placeholder and previews orphaned viewing history. Deleting orphaned history forces a backup on upload.
+- Experimental recovery links matching episode history using IMDb, TVDB, season and episode. It skips conflicts and never recreates deleted media.
+- Hardened Windows administrator operations and restricted SQL imports to the temporary database.
+
 ### 1.0.3 (2026-12-23)
 
 - Check public stable releases daily or manually in Settings. Downloads are optional and verified with SHA-256.

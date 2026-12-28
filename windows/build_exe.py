@@ -109,7 +109,7 @@ def ensure_icon() -> Path | None:
 def collect_datas() -> list[str]:
     docs = ("README.md", "README-extensive.md", "README-extensivePL.md",
             "LICENSE", "Versions.md", "Wersje.md")
-    data = [f"{ROOT / 'ui' / 'index.html'};ui"]
+    data = [f"{ROOT / 'ui' / name};ui" for name in ('index.html', 'repair.js')]
     data += [f"{ROOT / name};." for name in docs]
     return data
 
