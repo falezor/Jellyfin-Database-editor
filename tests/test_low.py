@@ -48,6 +48,21 @@ class LowTests(unittest.TestCase):
         self.assertEqual(result['winerror'], 1223)
         self.assertTrue(result['cancelled'])
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows short paths')
+    def test_short_profile_history_and_images(self):
+        import ctypes
+        folder = self.root / 'Long test folder name'
+        folder.mkdir()
+        buf = ctypes.create_unicode_buffer(32768)
+        size = ctypes.windll.kernel32.GetShortPathNameW(str(folder), buf, len(buf))
+        if not 0 < size < len(buf) or '~' not in buf.value:
+            self.skipTest('8.3 aliases disabled on this volume')
+        short = Path(buf.value)
+        (folder / 'img.jpg').write_bytes(b'test')
+        self.assertEqual(j.image_bytes(str(short / 'img.jpg'), j.approved_images([str(folder)])), b'test')
+        with patch.object(j, 'HISTORY_DIR', str(short)):
+            self.assertEqual(j.history_file({'id':'old'}), str(short / 'old.db'))
+
     def test_writable_does_not_replace_files(self):
         sentinel = self.root / '.jfb-write-test'
         sentinel.write_bytes(b'original')

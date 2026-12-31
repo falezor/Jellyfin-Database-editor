@@ -573,6 +573,18 @@ PRIV_LOCK = threading.RLock()
 
 # Kod współdzielony: używany lokalnie i w procesie pomocniczym uruchamianym przez sudo.
 _SHARED_SRC = r"""
+def expand_short_path(path):
+    # Expand DOS aliases (e.g. RUNNER~1) without resolving symlinks or junctions.
+    # Never probe a network share or a device path while checking image roots.
+    if os.name == 'nt' and '~' in path and re.match(r'^[A-Za-z]:\\', path):
+        import ctypes
+        buf = ctypes.create_unicode_buffer(32768)
+        size = ctypes.windll.kernel32.GetLongPathNameW(path, buf, len(buf))
+        if 0 < size < len(buf):
+            return buf.value
+    return path
+
+
 def image_bytes(path, roots):
     # Only the launcher supplies trusted directories. Never trust paths in SQLite.
     if not isinstance(path, str) or not path or '\x00' in path:
@@ -580,7 +592,7 @@ def image_bytes(path, roots):
     if roots is not None:
         if not os.path.isabs(path) or '..' in path.replace('\\', '/').split('/'):
             return None
-        name = os.path.normcase(os.path.abspath(path))
+        name = os.path.normcase(expand_short_path(os.path.abspath(path)))
         if not any(name.startswith(root + os.sep) for root in roots):
             return None
         path = os.path.realpath(name, strict=True)
@@ -2792,7 +2804,8 @@ def history_file(rec):
             not parts[1] or parts[1].endswith((' ', '.')) or parts[1] != rec.get('db_name', parts[1])):
         raise ValueError('Invalid history filename')
     path = os.path.abspath(os.path.join(HISTORY_DIR, *parts))
-    if (os.path.normcase(os.path.realpath(path)) != os.path.normcase(path)
+    expected = os.path.join(expand_short_path(os.path.abspath(HISTORY_DIR)), *parts)
+    if (os.path.normcase(os.path.realpath(path)) != os.path.normcase(expected)
             or (os.path.exists(path) and not os.path.isfile(path))):
         raise ValueError('Unsafe history link')
     return path
