@@ -9,7 +9,7 @@ a browser + control-window fallback.
 Run with a Python that has PyInstaller, Pillow, pywebview and pythonnet
 installed:
 
-    python -m pip install pyinstaller pillow pywebview pythonnet
+    python -m pip install pyinstaller pillow cryptography pywebview pythonnet
     python windows/build_exe.py
 
 Use --console for a debug build that keeps a console window.
@@ -44,11 +44,13 @@ def app_version() -> str:
 
 
 def version_parts(version: str) -> tuple[int, int, int, int]:
-    match = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
-    if not match:
+    if not re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,5}){2,3}", version):
         raise SystemExit(f"cannot parse version: {version!r}")
-    major, minor, patch = (int(x) for x in match.groups())
-    return major, minor, patch, 0
+    parts = [int(x) for x in version.split(".")]
+    if max(parts) > 65535:
+        raise SystemExit(f"Windows version component exceeds 65535: {version!r}")
+    major, minor, patch, build = (parts + [0])[:4]
+    return major, minor, patch, build
 
 
 def write_version_file(path: Path, version: str) -> None:
@@ -148,6 +150,8 @@ def copy_third_party_licenses(folder: Path) -> None:
     copied = []
     for package, prefix in (("pywebview", "pywebview"),
                             ("pythonnet", "pythonnet"),
+                            ("pillow", "pillow"),
+                            ("cryptography", "cryptography"),
                             ("clr_loader", "clr_loader"),
                             ("pyinstaller", "pyinstaller")):
         try:
@@ -265,6 +269,8 @@ Label: {arch} portable
 
 
 def main() -> int:
+    import PIL.Image
+    import cryptography.hazmat.primitives.asymmetric.ed25519
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--console", action="store_true",
                         help="keep a console window (debug build)")
@@ -296,6 +302,8 @@ def main() -> int:
         "--distpath", str(DIST),
         "--workpath", str(BUILD),
         "--specpath", str(WIN),
+        "--paths", str(ROOT),
+        "--hidden-import", "jf_navigation",
         "--hidden-import", "win_elevation",
         "--hidden-import", "winreg",
     ]

@@ -1,4 +1,4 @@
-; Jellyfin DB Editor 1.0.4 — Windows x86/x64 machine-wide installer
+﻿; Jellyfin DB Editor — Windows x86/x64 machine-wide installer
 ; Build with NSIS 3.11 (makensis). Contains both the x64 and x86 portable
 ; payloads and installs the one matching the current Windows architecture.
 
@@ -16,11 +16,11 @@ Unicode true
 !ifndef PAYLOAD_X86
   !define PAYLOAD_X86 "installer-payload-x86"
 !endif
-!ifndef OUT_FILE
-  !define OUT_FILE "jellyfin-db-editor_1.0.4_windows_x86_x64_setup.exe"
-!endif
 !ifndef APP_VERSION
-  !define APP_VERSION "1.0.4"
+  !define APP_VERSION "1.0.5"
+!endif
+!ifndef OUT_FILE
+  !define OUT_FILE "jellyfin-db-editor_${APP_VERSION}_windows_x86_x64_setup.exe"
 !endif
 !ifndef ICON_FILE
   !define ICON_FILE ""
@@ -43,6 +43,7 @@ Var WebView2Page
 Var WebView2Check
 Var WebView2Selected
 Var WebView2File
+Var WebView2Dir
 
 Name "${APP_NAME}"
 OutFile "${OUT_FILE}"
@@ -57,7 +58,9 @@ ShowUninstDetails show
 XPStyle on
 ManifestDPIAware true
 
-VIProductVersion "${APP_VERSION}.0"
+; Windows requires four fields. Fill in zero only for stable X.Y.Z releases.
+!searchparse "v${APP_VERSION}.0." "v" JF_MAJOR "." JF_MINOR "." JF_PATCH "." JF_BUILD "."
+VIProductVersion "${JF_MAJOR}.${JF_MINOR}.${JF_PATCH}.${JF_BUILD}"
 VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "FileDescription" "${APP_NAME} installer (${INSTALLER_FLAVOR})"
 VIAddVersionKey "FileVersion" "${APP_VERSION}"
@@ -118,7 +121,7 @@ LangString WebViewInstalling ${LANG_ENGLISH} "Installing Microsoft Edge WebView2
 LangString WebViewInstalling ${LANG_POLISH} "Instalowanie środowiska Microsoft Edge WebView2..."
 LangString WebViewInstalled ${LANG_ENGLISH} "Microsoft Edge WebView2 Runtime is installed."
 LangString WebViewInstalled ${LANG_POLISH} "Środowisko Microsoft Edge WebView2 zostało zainstalowane."
-LangString WebViewVerifying ${LANG_ENGLISH} "Verifying the Microsoft signature of the WebView2 bootstrapper..."
+LangString WebViewVerifying ${LANG_ENGLISH} "Verifying the Microsoft signature of the WebView2 installer..."
 LangString WebViewVerifying ${LANG_POLISH} "Sprawdzanie podpisu Microsoftu na instalatorze WebView2..."
 LangString WebViewDownloadFailed ${LANG_ENGLISH} "Could not download or verify the Microsoft Edge WebView2 bootstrapper. The editor will use the default browser if WebView2 is unavailable."
 LangString WebViewDownloadFailed ${LANG_POLISH} "Nie udało się pobrać lub zweryfikować bootstrappera Microsoft Edge WebView2. Jeśli WebView2 jest niedostępne, edytor otworzy się w domyślnej przeglądarce."
@@ -128,8 +131,8 @@ LangString WebViewOfflineUnsupported ${LANG_ENGLISH} "This offline installer con
 LangString WebViewOfflineUnsupported ${LANG_POLISH} "Ten instalator offline zawiera pakiet WebView2 x64. W 32-bitowym Windows użyj instalatora online albo linku do pobrania od Microsoftu."
 LangString SecApp ${LANG_ENGLISH} "Application (required)"
 LangString SecApp ${LANG_POLISH} "Aplikacja (wymagane)"
-LangString SecAppDesc ${LANG_ENGLISH} "Installs Jellyfin DB Editor 1.0.4 and its Start Menu shortcut for all users. The x64 or x86 payload is selected automatically."
-LangString SecAppDesc ${LANG_POLISH} "Instaluje Jellyfin DB Editor 1.0.4 i skrót w menu Start dla wszystkich użytkowników. Wersja x64 lub x86 jest wybierana automatycznie."
+LangString SecAppDesc ${LANG_ENGLISH} "Installs Jellyfin DB Editor ${APP_VERSION} and its Start Menu shortcut for all users. The x64 or x86 payload is selected automatically."
+LangString SecAppDesc ${LANG_POLISH} "Instaluje Jellyfin DB Editor ${APP_VERSION} i skrót w menu Start dla wszystkich użytkowników. Wersja x64 lub x86 jest wybierana automatycznie."
 LangString SecDesktop ${LANG_ENGLISH} "Desktop shortcut"
 LangString SecDesktop ${LANG_POLISH} "Skrót na pulpicie"
 LangString SecDesktopDesc ${LANG_ENGLISH} "Creates a Jellyfin DB Editor shortcut on the desktop."
@@ -229,19 +232,13 @@ Function DownloadWebView2
   ${EndIf}
   IfFileExists "$R0" 0 dw_fail
 
-  StrCpy $WebView2File "$PLUGINSDIR\MicrosoftEdgeWebview2Setup.exe"
+  StrCpy $WebView2File "$WebView2Dir\MicrosoftEdgeWebview2Setup.exe"
   DetailPrint "$(WebViewDownloading)"
-  nsExec::Exec /TIMEOUT=310000 '"$R0" --location --fail --retry 2 --retry-max-time 300 --connect-timeout 15 --max-time 300 --silent --show-error --output "$WebView2File" "${WEBVIEW2_BOOTSTRAPPER_URL}"'
+  nsExec::Exec /TIMEOUT=310000 '"$R0" -q --proto =https --proto-redir =https --location --fail --retry 2 --retry-max-time 300 --connect-timeout 15 --max-time 300 --silent --show-error --output "$WebView2File" "${WEBVIEW2_BOOTSTRAPPER_URL}"'
   Pop $R1
   StrCmp $R1 "0" 0 dw_fail
 
-  DetailPrint "$(WebViewVerifying)"
-  System::Call 'kernel32::SetEnvironmentVariableW(w "JF_WEBVIEW2_BOOTSTRAPPER", w "$WebView2File") i.r0'
-  StrCmp $0 0 dw_fail
-  nsExec::Exec /TIMEOUT=120000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$signature = Get-AuthenticodeSignature -LiteralPath $$env:JF_WEBVIEW2_BOOTSTRAPPER; if ($$signature.Status -eq 'Valid' -and $$signature.SignerCertificate.Subject -like '*Microsoft Corporation*') { exit 0 }; exit 1"`
-  Pop $R1
-  System::Call 'kernel32::SetEnvironmentVariableW(w "JF_WEBVIEW2_BOOTSTRAPPER", p 0)'
-  StrCmp $R1 "0" dw_done
+  Goto dw_done
 dw_fail:
   DetailPrint "$(WebViewDownloadFailed)"
   ${If} $WebView2File != ""
@@ -253,9 +250,18 @@ FunctionEnd
 !endif
 
 Function InstallWebView2
+  DetailPrint "$(WebViewVerifying)"
+  System::Call 'kernel32::SetEnvironmentVariableW(w "JF_WEBVIEW2_FILE", w "$WebView2File") i.r0'
+  StrCmp $0 0 verify_failed
+  ; Hold a read-only handle through verification and process startup.
   DetailPrint "$(WebViewInstalling)"
-  nsExec::Exec /TIMEOUT=600000 '"$WebView2File" /silent /install'
+  nsExec::Exec /TIMEOUT=720000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "$$ErrorActionPreference='Stop'; $$p=$$env:JF_WEBVIEW2_FILE; $$f=[IO.File]::OpenRead($$p); try { $$s=Get-AuthenticodeSignature -LiteralPath $$p; if ($$s.Status -ne 'Valid' -or $$s.SignerCertificate.GetNameInfo('SimpleName',$$false) -ne 'Microsoft Corporation' -or $$s.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$$)') { exit 1 }; $$proc=Start-Process -FilePath $$p -ArgumentList '/silent /install' -PassThru -Wait; exit $$proc.ExitCode } finally { $$f.Dispose() }"`
   Pop $R0
+  System::Call 'kernel32::SetEnvironmentVariableW(w "JF_WEBVIEW2_FILE", p 0)'
+  Goto verify_done
+verify_failed:
+  StrCpy $R0 1
+verify_done:
   Call ReadWebView2Version
   ${If} $R0 == "0"
     StrCpy $R1 0
@@ -288,47 +294,148 @@ Section -WebView2
     Return
   ${EndIf}
 
-  SetOutPath "$PLUGINSDIR"
+  ; Create a fresh directory directly under protected Program Files.
+  System::Call 'ole32::CoCreateGuid(g .r1) i.r0'
+  StrCmp $0 0 0 stage_failed
+  StrCpy $WebView2Dir "$PROGRAMFILES\JF-WebView2-$1"
+  System::Call 'kernel32::CreateDirectoryW(w "$WebView2Dir", p 0) i.r0'
+  StrCmp $0 0 stage_failed
+  SetOutPath "$WebView2Dir"
 !ifdef WEBVIEW2_OFFLINE_X64
   DetailPrint "$(WebViewPreparing)"
   File /oname=MicrosoftEdgeWebView2RuntimeInstallerX64.exe "${WEBVIEW2_OFFLINE_X64}"
-  StrCpy $WebView2File "$PLUGINSDIR\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+  StrCpy $WebView2File "$WebView2Dir\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
 !else
   Call DownloadWebView2
 !endif
   ${If} $WebView2File != ""
     Call InstallWebView2
+    Delete "$WebView2File"
   ${EndIf}
+  SetOutPath "$SYSDIR"
+  RMDir "$WebView2Dir"
+  Return
+stage_failed:
+  DetailPrint "$(WebViewInstallFailed)"
 SectionEnd
+
+Var JFStage
+Var JFFailed
+
+; Never include settings, working databases, history, or backup directories.
+!macro JFFiles action
+  !insertmacro ${action} "_internal"
+  !insertmacro ${action} "licenses"
+  !insertmacro ${action} "README.md"
+  !insertmacro ${action} "README-extensive.md"
+  !insertmacro ${action} "README-extensivePL.md"
+  !insertmacro ${action} "LICENSE"
+  !insertmacro ${action} "Versions.md"
+  !insertmacro ${action} "Wersje.md"
+  !insertmacro ${action} "BUILD-INFO.txt"
+  !insertmacro ${action} "RUN-ME.txt"
+  !insertmacro ${action} "SHA256SUMS.txt"
+  !insertmacro ${action} "Uninstall.exe"
+  !insertmacro ${action} "${APP_EXE}"
+!macroend
+
+!macro JFSave item
+  ${If} ${FileExists} "$INSTDIR\${item}"
+    ClearErrors
+    Rename "$INSTDIR\${item}" "$JFStage\old\${item}"
+    IfErrors jf_saved_only
+  ${EndIf}
+!macroend
+!macro JFDeploy item
+  ${If} ${FileExists} "$JFStage\new\${item}"
+    ClearErrors
+    Rename "$JFStage\new\${item}" "$INSTDIR\${item}"
+    IfErrors jf_undo
+  ${EndIf}
+!macroend
+!macro JFWithdraw item
+  ${If} ${FileExists} "$INSTDIR\${item}"
+    ClearErrors
+    Rename "$INSTDIR\${item}" "$JFStage\new\${item}"
+    IfErrors 0 +2
+    StrCpy $JFFailed 1
+  ${EndIf}
+!macroend
+!macro JFRestore item
+  ${If} ${FileExists} "$JFStage\old\${item}"
+    ClearErrors
+    Rename "$JFStage\old\${item}" "$INSTDIR\${item}"
+    IfErrors 0 +2
+    StrCpy $JFFailed 1
+  ${EndIf}
+!macroend
 
 Section "Application" SEC_APP
   SectionIn RO
   SetShellVarContext all
   SetOutPath "$INSTDIR"
 
-  ; Replace the application files on upgrade, but keep user data
-  ; (backups/, history/, tmp/, jf_browser.settings.json).
-  RMDir /r "$INSTDIR\_internal"
-  RMDir /r "$INSTDIR\licenses"
-  Delete "$INSTDIR\${APP_EXE}"
-  Delete "$INSTDIR\README.md"
-  Delete "$INSTDIR\README-extensive.md"
-  Delete "$INSTDIR\README-extensivePL.md"
-  Delete "$INSTDIR\LICENSE"
-  Delete "$INSTDIR\Versions.md"
-  Delete "$INSTDIR\Wersje.md"
-  Delete "$INSTDIR\BUILD-INFO.txt"
-  Delete "$INSTDIR\RUN-ME.txt"
-  Delete "$INSTDIR\SHA256SUMS.txt"
-  Delete "$INSTDIR\Uninstall.exe"
-
+  ; Extract everything before touching the previous installation. The GUID
+  ; belongs to this transaction and the moves stay on the same filesystem.
+  System::Call 'ole32::CoCreateGuid(g .r1) i.r0'
+  StrCmp $0 0 0 jf_init_failed
+  StrCpy $JFStage "$INSTDIR\.jf-update-$1"
+  System::Call 'kernel32::CreateDirectoryW(w "$JFStage", p 0) i.r0'
+  StrCmp $0 0 jf_init_failed
+  ClearErrors
+  CreateDirectory "$JFStage\old"
+  SetOutPath "$JFStage\new"
+  IfErrors jf_invalid
   ${If} ${RunningX64}
     File /r "${PAYLOAD_X64}\*.*"
   ${Else}
     File /r "${PAYLOAD_X86}\*.*"
   ${EndIf}
+  IfErrors jf_invalid
+  WriteUninstaller "$JFStage\new\Uninstall.exe"
+  IfErrors jf_invalid
+  SetOutPath "$INSTDIR"
+  IfFileExists "$JFStage\new\_internal\*.*" 0 jf_invalid
+  GetDLLVersion "$EXEPATH" $2 $3
+  IfErrors jf_invalid
+  GetDLLVersion "$JFStage\new\${APP_EXE}" $4 $5
+  IfErrors jf_invalid
+  StrCmp $2 $4 0 jf_invalid
+  StrCmp $3 $5 0 jf_invalid
+  !insertmacro JFFiles JFSave
+  !insertmacro JFFiles JFDeploy
+  IfFileExists "$INSTDIR\_internal\*.*" 0 jf_undo
+  IfFileExists "$INSTDIR\Uninstall.exe" 0 jf_undo
+  GetDLLVersion "$INSTDIR\${APP_EXE}" $4 $5
+  IfErrors jf_undo
+  StrCmp $2 $4 0 jf_undo
+  StrCmp $3 $5 0 jf_undo
+  Goto jf_success
 
-  WriteUninstaller "$INSTDIR\Uninstall.exe"
+jf_undo:
+  StrCpy $JFFailed 0
+  !insertmacro JFFiles JFWithdraw
+  Goto jf_restore
+jf_saved_only:
+  StrCpy $JFFailed 0
+jf_restore:
+  !insertmacro JFFiles JFRestore
+  StrCmp $JFFailed 0 jf_reverted
+  DetailPrint "Recovery incomplete. Preserve $JFStage"
+  SetErrorLevel 42
+  Abort
+jf_reverted:
+  RMDir /r "$JFStage"
+  SetErrorLevel 41
+  Abort
+jf_invalid:
+  SetOutPath "$INSTDIR"
+  RMDir /r "$JFStage"
+jf_init_failed:
+  SetErrorLevel 40
+  Abort
+jf_success:
+  RMDir /r "$JFStage"
 
   ; Remove shortcuts created by older builds with different casing.
   Delete "$SMPROGRAMS\Jellyfin DB editor\Jellyfin DB editor.lnk"

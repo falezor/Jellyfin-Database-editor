@@ -31,6 +31,7 @@ if str(ROOT) not in sys.path:
 
 APP = "jellyfin-db-editor"
 from jf_updates import RESTART_EXIT
+from jf_navigation import local_address, local_opener, allow_navigation
 SELFTEST = os.environ.get("JF_WEBVIEW_SELFTEST") == "1"
 LOGF = None
 LOG_PATH = None
@@ -96,7 +97,7 @@ def setup_streams() -> None:
 def note(message: str) -> None:
     if sys.stdout is not None:
         print(message, flush=True)
-    if LOGF is not None:
+    if LOGF is not None and LOGF is not sys.stdout:
         LOGF.write(message + "\n")
         LOGF.flush()
 
@@ -232,26 +233,31 @@ def start_server(core_args: list[str]):
 
 
 def wait_server(proc: subprocess.Popen, url_file: Path, timeout: float = 45.0) -> str | None:
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    opener = local_opener()
+    deadline = time.monotonic() + timeout
+    stage = "waiting for local server URL"
+    while time.monotonic() < deadline:
         if proc.poll() is not None:
+            note(f"Server exited with code {proc.returncode} while {stage}")
             return None
         try:
-            url = url_file.read_text(encoding="utf-8").strip()
+            url = local_address(url_file.read_text(encoding="utf-8"))
         except OSError:
             url = ""
         if url:
+            stage = "waiting for local HTTP response"
             try:
                 with opener.open(url + "/", timeout=1.0) as response:
                     response.read(1)
                 return url
             except urllib.error.HTTPError as exc:
-                if exc.code < 500:
-                    return url
+                note(f"Local server returned HTTP {exc.code}")
+                exc.close()
+                return None
             except Exception:
                 pass
         time.sleep(0.2)
+    note(f"Timeout after {timeout:g}s while {stage}")
     return None
 
 
@@ -348,6 +354,7 @@ def run_native(url: str, proc):
     timer = None
     try:
         try:
+            webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = False
             webview.settings["ALLOW_DOWNLOADS"] = True
             webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
         except Exception:
@@ -365,6 +372,18 @@ def run_native(url: str, proc):
             window = webview.create_window("Jellyfin DB Editor", url, width=1280, height=820)
         if window is None:
             return "fallback", "pywebview did not create a window"
+
+        def navigating(sender, args):
+            if not allow_navigation(url, str(args.Uri), bool(args.IsUserInitiated)):
+                args.Cancel = True
+
+        def guard():
+            try:
+                window.native.webview.NavigationStarting += navigating
+            except Exception:
+                window.destroy()
+
+        window.events.before_show += guard
 
         def loaded():
             if state["loaded"]:

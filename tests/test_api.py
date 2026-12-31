@@ -312,6 +312,30 @@ class ApiTests(unittest.TestCase):
         import shutil
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
+    def test_post_exports_and_no_url_token(self):
+        for endpoint in ('/api/export', '/api/export-sql'):
+            self.assertEqual(self.server.get(endpoint + '?t=' + self.server.token, auth=False)[0], 403)
+            req = urllib.request.Request(self.server.base + endpoint, data=('t=' + self.server.token).encode())
+            with self.server.opener.open(req, timeout=10) as res:
+                self.assertEqual(res.status, 200)
+                self.assertIn('attachment', res.headers['Content-Disposition'])
+                self.assertTrue(res.read())
+        self.assertEqual(self.server.get('/api/info?t=' + self.server.token, auth=False)[0], 403)
+
+    def test_nonce_csp(self):
+        import re
+        seen = set()
+        for _ in range(2):
+            with self.server.opener.open(self.server.base + '/') as res:
+                policy = res.headers['Content-Security-Policy']
+                nonce = re.search("script-src 'nonce-([a-f0-9]+)'", policy)[1]
+                seen.add(nonce)
+                html = res.read().decode()
+                self.assertEqual(html.count('<script nonce="' + nonce + '">'), 2)
+                self.assertNotIn('<script>', html)
+                self.assertNotIn('__I18N__', html)
+        self.assertEqual(len(seen), 2)
+
     def test_auth_and_security_headers(self):
         status, headers = self.server.get_headers('/')
         self.assertEqual(status, 200)
@@ -586,6 +610,14 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         backup = uploaded.get('backup')
         self.assertTrue(backup and os.path.isfile(backup))
+        self.assertFalse(uploaded['session_backup_used'])
+        self.assertTrue(self.server.get('/api/info')[1]['session_backup'])
+        status, exported = self.server.post('/api/backups', {
+            'action': 'export', 'history': True, 'id': uploaded['history']})
+        self.assertEqual(status, 200, exported)
+        archived = Path(exported['path']).read_bytes()
+        self.assertEqual(archived[:8], b'JFBACKUP')
+        self.assertEqual(archived[64:], Path(self.db).read_bytes())
         con = sqlite3.connect(backup)
         try:
             self.assertEqual(con.execute('SELECT COUNT(*) FROM BaseItems').fetchone()[0], 25)
@@ -633,6 +665,7 @@ class ApiTests(unittest.TestCase):
         status, uploaded2 = self.server.post('/api/upload', {'backup': True})
         self.assertEqual(status, 200)
         self.assertIsNone(uploaded2.get('backup'))
+        self.assertTrue(uploaded2['session_backup_used'])
         self.assertEqual(len(baks()), 1)
         status, history = self.server.get('/api/history')
         self.assertEqual(status, 200)
@@ -790,8 +823,13 @@ class BackupIndexApiTests(unittest.TestCase):
         self.assertEqual(rec['folder'], 'working-copy')
         self.assertEqual(rec['path'], wb['path'])
         self.assertTrue(rec['exists'])
+        for suffix in ('-wal','-shm','.keep'):
+            Path(wb['path']+suffix).touch()
         status, deleted = self.server.post('/api/backups', {'action': 'delete', 'id': wb['id']})
         self.assertEqual(status, 200, deleted)
+        self.assertTrue(Path(wb['path']+'.keep').exists())
+        for suffix in ('-wal','-shm'):
+            self.assertFalse(Path(wb['path']+suffix).exists())
         self.assertFalse(os.path.exists(wb['path']))
         status, listing = self.server.get('/api/backups')
         self.assertFalse(any(r['id'] == wb['id'] for r in listing['records']))
@@ -807,6 +845,42 @@ class BackupIndexApiTests(unittest.TestCase):
         rec = next(r for r in listing['records'] if r['file'] == 'legacy.db')
         self.assertEqual(rec['folder'], 'working-copy')
         self.assertTrue(rec['exists'])
+
+
+class RebaseTests(unittest.TestCase):
+    def test_conflict_retains_edits_and_unrelated_shutdown_changes_survive(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'jellyfin.db')
+            create_test_db(path)
+            server = Server(path)
+            try:
+                status, result = server.post('/api/edit', {'id':'item-010', 'fields':{'name':'Edited'}})
+                self.assertEqual(status, 200, result)
+                db = sqlite3.connect(path)
+                old = db.execute("SELECT Name FROM BaseItems WHERE Id='item-010'").fetchone()[0]
+                db.execute("UPDATE BaseItems SET Name='External' WHERE Id='item-010'")
+                db.execute("CREATE TABLE ShutdownLog(msg TEXT)")
+                db.commit()
+                db.close()
+                self.assertEqual(server.post('/api/upload', {'backup':True})[0], 400)
+                self.assertEqual(server.get('/api/item?id=item-010')[1]['Name'], 'Edited')
+                db = sqlite3.connect(path)
+                self.assertEqual(db.execute("SELECT Name FROM BaseItems WHERE Id='item-010'").fetchone()[0], 'External')
+                db.execute("UPDATE BaseItems SET Name=? WHERE Id='item-010'", (old,))
+                db.execute("INSERT INTO ShutdownLog VALUES ('keep')")
+                db.commit()
+                db.close()
+                status, result = server.post('/api/upload', {'backup':True})
+                self.assertEqual(status, 200, result)
+                self.assertTrue(result['rebased'])
+                db = sqlite3.connect(path)
+                try:
+                    self.assertEqual(db.execute("SELECT Name FROM BaseItems WHERE Id='item-010'").fetchone()[0], 'Edited')
+                    self.assertEqual(db.execute("SELECT * FROM ShutdownLog").fetchall(), [('keep',)])
+                finally:
+                    db.close()
+            finally:
+                server.close()
 
 
 class AdvancedEditTests(unittest.TestCase):

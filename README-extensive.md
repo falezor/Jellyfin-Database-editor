@@ -1,6 +1,6 @@
 # Jellyfin DB Editor — functional documentation
 
-**Version:** 1.0.4 (2026-12-28)
+**Version:** 1.0.5 (2026-12-31)
 This document describes the program from the user's point of view. It is updated with every release. Changelog: [`Versions.md`](Versions.md) (Polish source: [`Wersje.md`](Wersje.md)). Polish extensive documentation: [`README-extensivePL.md`](README-extensivePL.md).
 
 ---
@@ -54,7 +54,7 @@ Additional safeguards:
 - tables in the new database are compared with the original; missing tables require confirmation,
 - the optional `.bak` backup is created from the **live file**, not from an old snapshot,
 - the server listens locally and validates the `Host` header (DNS rebinding protection),
-- GET API endpoints and `/img` require the session cookie set by `/` (HttpOnly, SameSite=Strict), an `X-Token` header or a `t` parameter; cross-site `<img>` requests cannot use the session,
+- GET API endpoints and `/img` require the session cookie set by `/` (HttpOnly, SameSite=Strict), or an `X-Token` header; cross-site `<img>` requests cannot use the session,
 - the page is served with `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
 
 Exports and history copies contain the **entire database**, including accounts and password hashes. Do not share them publicly.
@@ -63,7 +63,7 @@ Exports and history copies contain the **entire database**, including accounts a
 
 ## 3. Requirements and platforms
 
-- **Python 3** — standard library only; no PyPI packages are required.
+- **Python 3** — install Pillow and cryptography with `python3 -m pip install Pillow cryptography`.
 - **Graphical browser** — Chromium/Chrome, Edge, Firefox or another modern browser.
 - **Jellyfin 10.10+** — EF Core era database schema.
 - Read access to the database file; Upload requires write access (or ADMIN mode on Linux).
@@ -370,10 +370,10 @@ Only one `.bak` is created per session (on the first Upload with backup enabled)
 
 ## 12. SQL, import and export
 
-- **SQL import** — `.sql` or `.sql.gz` is streamed, decompressed and executed by the `sqlite3` CLI (if available) or the built-in parser. The result becomes the working copy as a “from computer” database (export only).
+- **SQL import** uses Python's SQLite library for `.sql` and `.sql.gz` dumps. The importer accepts ordinary SQLite statements and rejects shell commands, external databases, virtual table creation and unsupported pragmas. The imported database opens as a working copy for export only.
 - **SQL export** — full `iterdump()` dump to `.sql` or `.sql.gz`.
 - **Database export** — the working copy as `.db`.
-- Exports are downloaded through a POST form, so the token does not appear in the URL or browser history. Old GET `?t=` links still work.
+- Exports are downloaded through a POST form, so the token does not appear in the URL or browser history. Query string tokens are no longer accepted.
 
 The SQL window also provides the manual cleanup script (section 9) with Copy and Download buttons.
 
@@ -384,7 +384,7 @@ The SQL window also provides the manual cleanup script (section 9) with Copy and
 | Flag | Default | Meaning |
 |---|---|---|
 | `--db` | automatic | database path; order: CLI → config → detected → platform default |
-| `--host` | `127.0.0.1` | local server address; a non-loopback value exposes the panel on the network and prints a warning |
+| `--host` | `127.0.0.1` | bind address. LAN requires IPv4, TLS and authentication |
 | `--port` | `8099` | port; if busy → next one (up to +9) |
 | `--no-browser` | off | do not open the browser |
 | `--jf-service` | detected | `systemd:name`, `docker:container_name` or `windows:JellyfinServer` |
@@ -406,7 +406,7 @@ Settings can be changed in the UI (Settings, Setup, Connection, History). The co
 
 ## 14. Local API
 
-The program exposes a local HTTP API used by the interface. GET endpoints and `/img` require the session cookie set by `/` (HttpOnly, SameSite=Strict), an `X-Token` header or a `t` parameter. Most POST operations require the `X-Token` header (the token is injected into the page).
+The program exposes a local HTTP API used by the interface. GET endpoints and `/img` require the session cookie set by `/` (HttpOnly, SameSite=Strict), or an `X-Token` header. Most POST operations require the `X-Token` header (the token is injected into the page).
 
 | Route | Method | Description |
 |---|---|---|
@@ -417,8 +417,8 @@ The program exposes a local HTTP API used by the interface. GET endpoints and `/
 | `/api/tree` | GET | item tree |
 | `/api/problems` | GET | problems `{items,total,limit}` |
 | `/api/disks` | GET | disks and mount points |
-| `/api/export` | GET/POST | working copy `.db` |
-| `/api/export-sql` | GET/POST | SQL dump / `.sql.gz` |
+| `/api/export` | POST | working copy `.db` |
+| `/api/export-sql` | POST | SQL dump / `.sql.gz` |
 | `/api/import-sql` | POST | SQL dump import |
 | `/api/orphans` | GET/POST | orphans in related tables; GET includes sample rows, POST `{clean:true}` removes them |
 | `/api/open` | POST | open a database from a path |
@@ -452,10 +452,6 @@ The language can be changed in the top menu or on the “Database not loaded” 
 
 ### Changes in 1.0.3
 
-See [Desktop updates](README.md#desktop-updates) and [backup exchange with Cockpit](README.md#exchange-backups-with-cockpit). Existing installations need one manual upgrade to enable update checks.
-
-### Changes in 1.0.2
-
 Right-click a title and choose **Delete** to remove it and its displayed descendants from the working copy. Structural Jellyfin folders, generated views and the UserData placeholder are hidden from editing.
 
 Connection remembers the last confirmed port and retries about every five seconds while the window is open and Jellyfin is unavailable. Use **Port…** to change it.
@@ -478,9 +474,12 @@ The chosen theme is saved with the editor settings. Auto is the default. The Win
 
 ## 17. Development and versioning
 
-- Current version: **1.0.4**.
-- Version scheme: `X` - main line / major change, `Y` - new features, `Z` - bugfixes or very small changes. The public main line uses **1.0.x** from 1.0.0; see [`Versions.md`](Versions.md) for release history. The current release is `1.0.4`.
-- Every version has a `vX.Y.Z` tag and a GitHub release with a ZIP asset; changes are listed in [`Versions.md`](Versions.md).
+- Current public version: **1.0.5**.
+- Local builds append a numeric revision to the public version. For example, `1.0.4.23`
+  skips `1.0.4` and accepts `1.0.5`. Only three-part stable releases are eligible
+  for GitHub updates. Windows version fields must be in the range 0–65535.
+- Version scheme: `X` - main line / major change, `Y` - new features, `Z` - bugfixes or very small changes. The public main line uses **1.0.x** from 1.0.0; earlier 0.x.x and historical 1.x development releases remain in [`Versions.md`](Versions.md). The current release is `1.0.5`.
+- Every public version has a `vX.Y.Z` tag and a GitHub release with a ZIP asset; changes are listed in [`Versions.md`](Versions.md).
 - Release ZIPs are lightweight: program, UI, README/license and changelogs; test databases, internal analysis and runtime data are excluded.
 - Build a release archive with `python scripts/build_release.py vX.Y.Z`.
 - This document is updated with every release.
@@ -490,3 +489,31 @@ The chosen theme is saved with the editor settings. Auto is the default. The Win
 ## 18. License
 
 This project is released under the **MIT** license. See [`LICENSE`](LICENSE).
+
+## Security in 1.0.5
+
+Use Cockpit or SSH for remote access. Direct access requires a trusted certificate
+for the server IP. Run in a terminal with `--host 192.168.1.20 --tls-cert cert.pem --tls-key key.pem --no-browser`.
+Use the account `editor` and enter a password of at least 16 characters at startup.
+Five failed attempts temporarily block the address for up to a minute. All clients
+share one session. Run updates locally.
+
+Ordinary users can view any readable image, including private photos referenced by
+an untrusted database. Elevated reads only allow the Jellyfin metadata directory
+under ProgramData or `/var/lib/jellyfin/metadata`, `/config/metadata`, `/metadata`.
+Repeat `--image-dir /absolute/path` for additional trusted directories.
+JPEG, PNG, BMP, GIF and WebP files up to 50 MiB, 32 MP and 16384 pixels per axis
+are converted to static PNG previews up to 1600 pixels per axis.
+
+Imports require space for working copies and are limited to 32 GiB including
+expanded SQL. A SQL line or statement is limited to 16 × 1024² characters.
+The updater requires an Ed25519 signature alongside the SHA-256 check.
+Unsigned updates and builds without a pinned public key cannot auto-install.
+
+### Installation and recovery
+
+Manual cleanup generates a PowerShell script on Windows and a shell script
+on macOS and Linux. Check the service and database path and back up your database before running it.
+Windows setup stages the application and attempts rollback if deployment or version verification fails.
+See `%LOCALAPPDATA%\JellyfinDBEditor\updates.log` for the automatic update result.
+If recovery fails (42), preserve the `.jf-update-*` directory. Linux and macOS use native installers.

@@ -28,6 +28,10 @@ fetch python.tar.gz https://github.com/astral-sh/python-build-standalone/release
     482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad
 tar -xzf "$build/python.tar.gz" -C "$app/usr"
 
+python3 -m pip install --only-binary=:all: --platform manylinux_2_28_x86_64 \
+    --platform manylinux_2_17_x86_64 --python-version 3.12 --implementation cp --abi cp312 \
+    --no-compile --target "$app/usr/python/lib/python3.12/site-packages" Pillow cryptography
+
 # The UI lives inside the image. Keep the existing external data directory logic.
 sed -i "s/base = getattr(sys, '_MEIPASS', app_dir())/base = os.path.dirname(os.path.abspath(__file__))/" \
     "$app/usr/share/jellyfin-db-editor/jf_browser.py"
@@ -39,7 +43,7 @@ export JF_BROWSER_CONFIG="${JF_BROWSER_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}
 export PYTHONDONTWRITEBYTECODE=1
 unset PYTHONHOME PYTHONPATH
 python="$APPDIR/usr/python/bin/python3"
-if /usr/bin/python3 -c 'import sys, sqlite3, gi, tkinter
+if /usr/bin/python3 -c 'import sys, sqlite3, gi, tkinter, PIL.Image, cryptography.hazmat.primitives.asymmetric.ed25519
 assert sys.version_info >= (3, 10)
 try:
     gi.require_version("WebKit2", "4.1")

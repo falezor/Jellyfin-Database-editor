@@ -34,7 +34,9 @@ import json
 import gzip
 import hashlib
 import math
-import mimetypes
+import base64
+import io
+import ssl
 import os
 import queue
 import re
@@ -59,7 +61,7 @@ try:
 except Exception:  # pragma: no cover - only used on Windows
     welev = None
 
-APP_VERSION = '1.0.4'
+APP_VERSION = '1.0.5'
 
 IMG_TYPES = {0: 'Primary', 1: 'Art', 2: 'Backdrop', 3: 'Banner', 4: 'Logo', 5: 'Thumb',
              6: 'Disc', 7: 'Box', 8: 'Screenshot', 9: 'Menu', 10: 'Chapter',
@@ -159,10 +161,18 @@ def dialog_available():
 
 def dir_writable(path):
     try:
-        test = os.path.join(path, '.jfb-write-test')
-        with open(test, 'w', encoding='utf-8') as f:
-            f.write('ok')
-        os.remove(test)
+        if os.name == 'nt':
+            # tempfile retries ACL denials up to TMP_MAX times on Windows.
+            # One exclusive attempt, with deletion tied to our own handle.
+            name = os.path.join(path, '.jfb-write-' + secrets.token_hex(16))
+            flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_TEMPORARY | os.O_BINARY
+            fd = os.open(name, flags, 0o600)
+            try:
+                return os.write(fd, b'ok') == 2
+            finally:
+                os.close(fd)
+        with tempfile.NamedTemporaryFile(dir=path, prefix='.jfb-write-') as probe:
+            probe.write(b'ok')
         return True
     except OSError:
         return False
@@ -432,6 +442,18 @@ def jf_detect(only_port=None):
     return {'state': 'off', 'port': primary_port, 'source': primary_source, 'info': None, 'detail': ''}
 
 
+def connection_status():
+    # The Windows service may answer with a startup page before its JSON API is ready.
+    # This grace period is for display only. Never relax the checks before writing.
+    result = jf_detect()
+    if time.monotonic() < CFG.get('restart_until', 0):
+        if result['state'] == 'running':
+            CFG.pop('restart_until', None)
+        elif result['state'] == 'off' or result.get('detail') == 'HTTP 200':
+            return dict(result, state='starting', detail='')
+    return result
+
+
 def ensure_jf_stopped():
     """Blokuje zapis do oryginalu, gdy Jellyfin dziala (gdy wlaczony service_check)."""
     if not CFG['service_check']:
@@ -551,6 +573,51 @@ PRIV_LOCK = threading.RLock()
 
 # Kod współdzielony: używany lokalnie i w procesie pomocniczym uruchamianym przez sudo.
 _SHARED_SRC = r"""
+def image_bytes(path, roots):
+    # Only the launcher supplies trusted directories. Never trust paths in SQLite.
+    if not isinstance(path, str) or not path or '\x00' in path:
+        return None
+    if roots is not None:
+        if not os.path.isabs(path) or '..' in path.replace('\\', '/').split('/'):
+            return None
+        name = os.path.normcase(os.path.abspath(path))
+        if not any(name.startswith(root + os.sep) for root in roots):
+            return None
+        path = os.path.realpath(name, strict=True)
+        if not any(os.path.normcase(path).startswith(root + os.sep) for root in roots):
+            return None
+    limit = 50 * 1024**2
+    st = os.stat(path)
+    if not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= limit:
+        return None
+    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_BINARY', 0) |
+                 getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0))
+    with os.fdopen(fd, 'rb') as f:
+        if not os.path.samestat(st, os.fstat(fd)):
+            return None
+        if roots is not None:
+            if sys.platform.startswith('linux'):
+                final = os.readlink('/proc/self/fd/%s' % fd)
+            elif os.name == 'nt':
+                import msvcrt, ctypes
+                buf = ctypes.create_unicode_buffer(32768)
+                n = ctypes.windll.kernel32.GetFinalPathNameByHandleW(
+                    ctypes.c_void_p(msvcrt.get_osfhandle(fd)), buf, len(buf), 0)
+                if not 0 < n < len(buf):
+                    return None
+                final = buf.value.removeprefix('\\\\?\\')
+                if final.startswith('UNC\\'):
+                    final = '\\\\' + final[4:]
+            else:
+                final = os.path.realpath(path, strict=True)
+                if not os.path.samestat(st, os.stat(final)):
+                    return None
+            if not any(os.path.normcase(final).startswith(root + os.sep) for root in roots):
+                return None
+        data = f.read(limit + 1)
+        return data if len(data) <= limit else None
+
+
 def stat1(p):
     # e: True / False / None (brak dostępu), d: katalog, n: katalog niepusty
     try:
@@ -589,8 +656,9 @@ exec(_SHARED_SRC)
 
 # Proces pomocniczy działający jako root (przez sudo). Wykonuje tylko stały zestaw operacji:
 # stat, odczyt pliku do katalogu tymczasowego, atomowy zapis, usunięcie, start/stop usługi.
-HELPER_CODE = 'import sys, os, stat, json, shutil, subprocess, re\n' + _SHARED_SRC + r"""
+HELPER_CODE = 'import base64, sys, os, stat, json, shutil, subprocess, re\n' + _SHARED_SRC + r"""
 uid, gid = int(sys.argv[1]), int(sys.argv[2])
+image_roots = json.loads(sys.argv[3])
 
 
 def handle(q):
@@ -599,6 +667,9 @@ def handle(q):
         return {'ok': True}
     if op == 'stat':
         return {'ok': True, 'r': [stat1(p) for p in q['paths']]}
+    if op == 'image':
+        data = image_bytes(q['src'], image_roots)
+        return {'ok': bool(data), 'data': base64.b64encode(data or b'').decode('ascii')}
     if op == 'read':
         shutil.copyfile(q['src'], q['dst'])
         os.chown(q['dst'], uid, gid)
@@ -732,7 +803,7 @@ def priv_enable(password):
             raise RuntimeError(wrong)
     py = shutil.which('python3') or sys.executable
     cmd = [SUDO] + (['-n'] if nopw else ['-S', '-p', '']) + [py, '-u', '-c', HELPER_CODE,
-                                                              str(os.getuid()), str(os.getgid())]
+                                                              str(os.getuid()), str(os.getgid()), json.dumps(IMAGE_ROOTS)]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         if not nopw:
@@ -838,10 +909,24 @@ def priv_state():
             'unreadable': STATE.get('unreadable', 0)}
 
 
+SUDO_ATTEMPT_LOCK = threading.Lock()
+SUDO_FAILURES = []
+
+
 def api_priv(body):
     action = (body or {}).get('action')
     if action == 'enable':
-        priv_enable(str(body.get('password') or ''))
+        with SUDO_ATTEMPT_LOCK:
+            now = time.monotonic()
+            SUDO_FAILURES[:] = [t for t in SUDO_FAILURES if now - t < 60]
+            if len(SUDO_FAILURES) >= 5:
+                raise ValueError('Too many sudo failures. Try again in a minute.')
+            try:
+                priv_enable(str(body.get('password') or ''))
+            except RuntimeError:
+                SUDO_FAILURES.append(time.monotonic())
+                raise
+            SUDO_FAILURES.clear()
     elif action == 'disable':
         priv_disable()
     else:
@@ -911,6 +996,8 @@ def win_install_database(src, dst, backup=False, restart=True, service=None, bak
     req = {'op': 'install_db', 'src': src, 'dst': dst, 'backup': bool(backup),
            'restart': bool(restart), 'service': service or '', 'bak_keep': bak_keep}
     res = win_elevate(req, timeout=600)
+    if res.get('restart_ok'):
+        CFG['restart_until'] = time.monotonic() + 30
     if not res.get('ok'):
         if res.get('cancelled'):
             raise RuntimeError(tr('e_win_cancelled'))
@@ -923,6 +1010,8 @@ def win_backup_database(src, dst, restart=True, service=None):
     req = {'op': 'backup_db', 'src': src, 'dst': dst, 'restart': bool(restart),
            'service': service or ''}
     res = win_elevate(req, timeout=600)
+    if res.get('restart_ok'):
+        CFG['restart_until'] = time.monotonic() + 30
     if not res.get('ok'):
         if res.get('cancelled'):
             raise RuntimeError(tr('e_win_cancelled'))
@@ -1086,28 +1175,60 @@ def remove_file(path, elevate=True):
         raise RuntimeError(r.get('err') or tr('e_remove_failed'))
 
 
+def approved_images(extra=()):
+    if os.name == 'nt':
+        defaults = [os.path.join(os.environ.get('ProgramData') or r'C:\ProgramData',
+                                 'Jellyfin', 'Server', 'metadata')]
+    else:
+        defaults = ['/var/lib/jellyfin/metadata', '/config/metadata', '/metadata']
+    roots = []
+    for folder in [*defaults, *extra]:
+        if not os.path.isabs(folder):
+            raise ValueError('Image directories must be absolute')
+        root = os.path.normcase(os.path.realpath(folder))
+        if os.path.dirname(root) == root:
+            raise ValueError('Select a specific image directory')
+        roots.append(root)
+    return tuple(roots)
+
+
+IMAGE_ROOTS = approved_images()
+IMAGE_SLOT = threading.BoundedSemaphore(2)
+
+
 def read_protected(path):
-    """Bajty pliku albo None; bez uprawnień czyta przez proces ADMIN (z cache w katalogu tymczasowym)."""
+    # Never use the UI's simulated limited mode to decide actual privileges.
+    elevated = windows_admin() or getattr(os, 'geteuid', lambda: 1)() == 0
     try:
-        with open(path, 'rb') as f:
-            return f.read()
-    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
-        return None
+        return image_bytes(path, IMAGE_ROOTS if elevated else None)
     except PermissionError:
-        if IS_ROOT or not priv_alive() or not STATE['tmp']:
+        if elevated or not priv_alive():
             return None
-    cache = os.path.join(STATE['tmp'], 'imgcache')
-    os.makedirs(cache, exist_ok=True)
-    dst = os.path.join(cache, hashlib.sha1(path.encode('utf-8')).hexdigest())
-    if not os.path.exists(dst):
-        try:
-            r = priv_call({'op': 'read', 'src': path, 'dst': dst})
-        except NeedAdmin:
-            return None
-        if not r.get('ok'):
-            return None
-    with open(dst, 'rb') as f:
-        return f.read()
+        reply = priv_call({'op': 'image', 'src': path})
+        if reply.get('ok'):
+            return base64.b64decode(reply['data'], validate=True)
+
+
+def thumbnail(path):
+    try:
+        from PIL import Image, ImageOps
+        with IMAGE_SLOT:
+            data = read_protected(path)
+            if not data:
+                return None
+            with Image.open(io.BytesIO(data), formats=('JPEG', 'PNG', 'WEBP', 'GIF', 'BMP')) as im:
+                if im.width * im.height > 32_000_000 or max(im.size) > 16384:
+                    return None
+                im.thumbnail((1600, 1600))
+                picture = ImageOps.exif_transpose(im).convert('RGBA')
+                picture.info.clear()
+                out = io.BytesIO()
+                picture.save(out, 'PNG')
+                return out.getvalue()
+    except (ImportError, OSError, ValueError, SyntaxError, RuntimeError, NeedAdmin, OverflowError, TypeError):
+        return None
+    except Image.DecompressionBombError:
+        return None
 
 
 # ---------- usługa Jellyfina (systemd / Docker): start i stop ----------
@@ -1209,6 +1330,7 @@ def api_service(body):
     if not sv['kind']:
         raise ValueError(tr('e_no_service_windows' if os.name == 'nt' else 'e_no_service'))
     run_svc(sv, action)
+    CFG.pop('restart_until', None)
     deadline = time.time() + (120 if action == 'start' else 30)
     res = jf_detect()
     while time.time() < deadline:
@@ -1220,7 +1342,7 @@ def api_service(body):
     return {'ok': True, 'state': res['state'], 'port': res['port']}
 
 
-def open_copy(src, kind='path', label=None):
+def open_copy(src, kind='path', label=None, replay=None):
     """Pobiera świeżą kopię bazy: tmp/orig (nietknięta) + tmp/work.db (robocza).
     kind='path' - oryginał leży pod ścieżką src (Upload możliwy);
     kind='upload' - plik wczytany z komputera przez przeglądarkę (tylko eksport).
@@ -1262,13 +1384,21 @@ def open_copy(src, kind='path', label=None):
         except sqlite3.OperationalError:
             con.close()
             raise DbError('e_not_jellyfin_db')
+        if replay:
+            try:
+                if sig is None:
+                    raise RuntimeError(tr('e_changing'))
+                replay_basic_edits(con, replay)
+            except Exception:
+                con.close()
+                raise
     except Exception:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
     old_con, old_tmp = STATE['con'], STATE['tmp']
-    STATE.update(con=con, tmp=tmp, src=src, orig=orig, work=work, dirty=0, sig=sig,
+    STATE.update(con=con, tmp=tmp, src=src, orig=orig, work=work, dirty=len(replay or []), sig=sig,
                  problems=None, pmap=None, libs=None, roots=[], kind=kind, label=label or src,
-                 nodb_reason=None, unreadable=0, deleted=[], edited=[], repair=None)
+                 nodb_reason=None, unreadable=0, deleted=[], edited=list(replay or []), repair=None)
     if old_con:
         old_con.close()
     if old_tmp:
@@ -2457,13 +2587,43 @@ def api_edit(body):
     return {'ok': True, 'id': rid, 'dirty': STATE['dirty'], 'edited': len(STATE['edited'])}
 
 
+def replay_basic_edits(fresh, ids):
+    """Apply simple metadata changes to a fresh private copy, before swapping sessions."""
+    original = ro_connect(STATE['orig'])
+    try:
+        original.row_factory = sqlite3.Row
+        if fresh.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' AND lower(tbl_name)='baseitems'").fetchone():
+            raise RuntimeError(tr('e_rebase_edited'))
+        for rid in ids:
+            rows = [db.execute("SELECT * FROM BaseItems WHERE Id=?", (rid,)).fetchone()
+                    for db in (original, STATE['con'], fresh)]
+            if any(row is None for row in rows):
+                raise RuntimeError(tr('e_rebase_edited'))
+            old, edited, current = map(dict, rows)
+            if old != current or old.keys() != edited.keys():
+                raise RuntimeError(tr('e_rebase_edited'))
+            changes = [k for k in old if old[k] != edited[k]]
+            if not changes or not set(changes).issubset(EDIT_FIELDS.values()):
+                raise RuntimeError(tr('e_rebase_edited'))
+            fields = ', '.join(qi(k) + '=?' for k in changes)
+            if fresh.execute(f"UPDATE BaseItems SET {fields} WHERE Id=?",
+                             [edited[k] for k in changes] + [rid]).rowcount != 1:
+                raise RuntimeError(tr('e_rebase_edited'))
+    finally:
+        original.close()
+
+
 def rebase_work():
     """Oryginał zmienił się od pobrania kopii (typowo: Jellyfin zapisuje bazę przy zamykaniu).
     Pobiera go ponownie i stosuje te same usunięcia (po GUID), więc zmiany Jellyfina zostają zachowane."""
     ids = list(STATE['deleted'])
     before = STATE['dirty']
     if STATE.get('edited'):
-        raise RuntimeError(tr('e_rebase_edited'))
+        if ids or STATE.get('repair') or STATE['sig'] is None:
+            raise RuntimeError(tr('e_rebase_edited'))
+        with LOCK:
+            open_copy(STATE['src'], replay=STATE['edited'])
+        return {'before': before, 'after': STATE['dirty']}
     with LOCK:
         plan = STATE.get('repair')
         open_copy(STATE['src'])
@@ -2545,6 +2705,8 @@ def api_upload(do_backup, ver='', force_schema=False, manage_service=False):
         restart_ok = None
         restart_error = ''
         sig_live = file_sig(src)
+        if sig_live != STATE['sig']:
+            raise RuntimeError(tr('e_changing'))
         use_helper = bool(os.name == 'nt' and win_helper_available()
                           and (win_managed or not writable))
         if not use_helper and do_backup and not STATE.get('session_bak'):
@@ -2602,6 +2764,7 @@ def api_upload(do_backup, ver='', force_schema=False, manage_service=False):
     with LOCK:
         open_copy(src)
     return {'sent': sent, 'backup': backup, 'rebased': rebased,
+            'session_backup_used': bool(do_backup and not backup and STATE.get('session_bak')),
             'history': hist['id'] if hist else None,
             'managed': bool(win_managed), 'restart_ok': restart_ok,
             'restart_error': restart_error}
@@ -2617,25 +2780,54 @@ def history_limit():
     return max(1, min(50, n))
 
 
+def history_file(rec):
+    rid = rec.get('id') if isinstance(rec, dict) else None
+    if not isinstance(rid, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', rid):
+        raise ValueError('Invalid history ID')
+    rel = rec.get('file') or rid + '.db'
+    if not isinstance(rel, str) or any(c in rel for c in '\\:\x00\r\n'):
+        raise ValueError('Invalid history path')
+    parts = rel.split('/')
+    if rel != rid + '.db' and (len(parts) != 2 or parts[0] != rid or
+            not parts[1] or parts[1].endswith((' ', '.')) or parts[1] != rec.get('db_name', parts[1])):
+        raise ValueError('Invalid history filename')
+    path = os.path.abspath(os.path.join(HISTORY_DIR, *parts))
+    if (os.path.normcase(os.path.realpath(path)) != os.path.normcase(path)
+            or (os.path.exists(path) and not os.path.isfile(path))):
+        raise ValueError('Unsafe history link')
+    return path
+
+
 def history_load():
     try:
+        if os.path.islink(HISTORY_DIR) or os.path.islink(HISTORY_INDEX):
+            return []
         with open(HISTORY_INDEX, encoding='utf-8') as f:
             d = json.load(f)
-        return d if isinstance(d, list) else []
+        valid = []
+        for record in d if isinstance(d, list) else ():
+            try:
+                history_file(record)
+                valid.append(record)
+            except (ValueError, OSError):
+                continue
+        return valid
     except (OSError, ValueError):
         return []
 
 
 def history_save(recs):
     os.makedirs(HISTORY_DIR, exist_ok=True)
-    tmp = HISTORY_INDEX + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(recs, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, HISTORY_INDEX)
-
-
-def history_file(rec):
-    return os.path.join(HISTORY_DIR, rec.get('file') or (rec.get('id', '') + '.db'))
+    if os.path.islink(HISTORY_DIR):
+        raise ValueError('Unsafe history directory')
+    fd, tmp = tempfile.mkstemp(dir=HISTORY_DIR)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(recs, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, HISTORY_INDEX)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def history_max_size_mb():
@@ -2669,7 +2861,8 @@ def history_delete_record(rec):
     except OSError:
         return False
     try:
-        os.rmdir(os.path.dirname(f))
+        if os.path.dirname(f) != os.path.abspath(HISTORY_DIR):
+            os.rmdir(os.path.dirname(f))
     except OSError:
         pass
     return True
@@ -3138,8 +3331,8 @@ def history_add(ver, snapshot_path):
         rid = time.strftime('%Y%m%d-%H%M%S') + '-' + str(n)
     base = os.path.basename(STATE.get('src') or '') or 'jellyfin.db'
     folder = os.path.join(HISTORY_DIR, rid)
-    os.makedirs(folder, exist_ok=True)
-    dst = os.path.join(folder, base)
+    os.mkdir(folder, 0o700)
+    dst = history_file(dict(id=rid, file=rid + "/" + base))
     shutil.copyfile(snapshot_path, dst)
     rec = {'id': rid, 'ts': time.strftime('%Y-%m-%d %H:%M:%S'), 'ver': (ver or '').strip(),
            'removed': len(rem_ids), 'added': len(add_ids), 'edited': len(edited_ids),
@@ -3163,8 +3356,8 @@ def history_add_anchor(ver=''):
         rid = time.strftime('%Y%m%d-%H%M%S') + '-' + str(n)
     base = os.path.basename(STATE.get('src') or '') or 'jellyfin.db'
     folder = os.path.join(HISTORY_DIR, rid)
-    os.makedirs(folder, exist_ok=True)
-    dst = os.path.join(folder, base)
+    os.mkdir(folder, 0o700)
+    dst = history_file(dict(id=rid, file=rid + "/" + base))
     con = sqlite3.connect(STATE['orig'])
     out = sqlite3.connect(dst)
     try:
@@ -3810,6 +4003,7 @@ def api_backup(body):
                 def _bp(status, remaining, total_pages):
                     job_set('backup', (total_pages - remaining) if total_pages else None, total_pages)
                 STATE['con'].backup(w, pages=2048, progress=_bp)
+                w.execute('PRAGMA journal_mode=DELETE')
             finally:
                 w.close()
         job_set('done', 1, 1)
@@ -3931,7 +4125,12 @@ def export_backup_file(rid, history=False):
         raise ValueError(tr('e_backup_missing'))
     source = history_file(rec) if history else backup_record_path(rec)
     folder = backups_dir()
-    parent = HISTORY_DIR if history else backup_record_folder(rec)
+    # history_file validates both legacy <id>.db and <id>/<database> records.
+    # Keep the canonical parent check for ordinary backups and both layouts.
+    if history:
+        parent = os.path.join(HISTORY_DIR, rid) if '/' in (rec.get('file') or '') else HISTORY_DIR
+    else:
+        parent = backup_record_folder(rec)
     if not source or os.path.dirname(os.path.realpath(source)) != os.path.realpath(parent):
         raise ValueError(tr('e_backup_file_missing'))
     if not os.path.isfile(source) or os.path.islink(source):
@@ -3963,10 +4162,17 @@ def api_backups_post(body):
         if not rec:
             raise ValueError(tr('e_backup_missing'))
         path = backup_record_path(rec)
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+        working = rec.get('folder') == 'working-copy'
+        if working and (not path.lower().endswith('.db') or os.path.islink(path)
+                        or os.path.normcase(os.path.realpath(os.path.dirname(path))) !=
+                           os.path.normcase(os.path.join(os.path.realpath(DATA_DIR), 'backups', 'working-copy'))
+                        or os.path.normcase(os.path.realpath(path)) == os.path.normcase(os.path.realpath(STATE.get('src') or '.'))):
+            raise ValueError(tr('e_backup_file_missing'))
+        for suffix in (('', '-wal', '-shm') if working else ('',)):
+            try:
+                os.remove(path + suffix)
+            except FileNotFoundError:
+                pass
         backups_save([r for r in recs if r.get('id') != rid])
         return {'ok': True, 'deleted': rid, 'path': path}
     if action == 'revert':
@@ -4106,6 +4312,18 @@ def _import_authorizer(action, arg, value, database, trigger):
     return sqlite3.SQLITE_OK
 
 
+IMPORTS = {'/api/load', '/api/import-backup', '/api/import-sql'}
+IMPORT_SLOT = threading.Lock()
+MAX_IMPORT = 32 * 1024**3
+MAX_STATEMENT = 16 * 1024**2
+SPACE_RESERVE = 256 * 1024**2
+
+
+def require_space(folder, needed):
+    if needed + SPACE_RESERVE > shutil.disk_usage(folder).free:
+        raise ValueError('Insufficient free space for import')
+
+
 def build_sql_db(sqlpath, dbpath):
     """Stream plain SQLite statements. Never pass a dump to a command shell."""
     total = max(1, os.path.getsize(sqlpath))
@@ -4115,10 +4333,28 @@ def build_sql_db(sqlpath, dbpath):
     last = 0
     buf = ''
     try:
+        directory = os.path.dirname(os.path.abspath(dbpath))
+        budget = min(MAX_IMPORT, (shutil.disk_usage(directory).free - SPACE_RESERVE) // 2)
+        if budget < 4096:
+            raise ValueError('Insufficient free space for database')
+        page = con.execute('PRAGMA page_size').fetchone()[0]
+        con.execute(f'PRAGMA max_page_count={budget // page}')
+        if hasattr(con, 'setlimit'):
+            con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_STATEMENT)
         con.execute('PRAGMA trusted_schema=OFF')
+        # A dump may change page_size. Enforce a byte budget as well as a page limit.
+        def over_budget():
+            try:
+                return int(os.path.getsize(dbpath) > budget or
+                           shutil.disk_usage(directory).free < SPACE_RESERVE)
+            except OSError:
+                return 1
+        con.set_progress_handler(over_budget, 100000)
         con.set_authorizer(_import_authorizer)
         with open(sqlpath, encoding='utf-8-sig') as f:
-            for line in f:
+            for line in iter(lambda: f.readline(MAX_STATEMENT + 1), ''):
+                if len(line) + len(buf) > MAX_STATEMENT:
+                    raise ValueError('SQL line or statement exceeds limit')
                 done += len(line)
                 start = 0
                 for end in re.finditer(';', line):
@@ -4134,6 +4370,8 @@ def build_sql_db(sqlpath, dbpath):
         if buf.strip():
             con.execute(buf)
         con.commit()
+        if over_budget():
+            raise ValueError('SQL database exceeds available space')
     except sqlite3.Error as e:
         raise RuntimeError(tr('e_sql_failed', err=clean_err(str(e))))
     finally:
@@ -4142,8 +4380,11 @@ def build_sql_db(sqlpath, dbpath):
 
 
 def api_import_sql(h, n):
+    if not 0 < n <= MAX_IMPORT:
+        raise ValueError('Invalid SQL size')
     name = unquote(h.headers.get('X-Filename') or 'import.sql')
     work = work_tmp()
+    require_space(work, 2 * n)
     raw = os.path.join(work, 'import_%s.bin' % secrets.token_hex(4))
     sql = raw
     db = os.path.join(work, 'import_%s.db' % secrets.token_hex(4))
@@ -4160,7 +4401,7 @@ def api_import_sql(h, n):
                 while left > 0:
                     chunk = h.rfile.read(min(1 << 20, left))
                     if not chunk:
-                        break
+                        raise ValueError('Incomplete SQL upload')
                     f.write(chunk)
                     left -= len(chunk)
                     done += len(chunk)
@@ -4180,8 +4421,11 @@ def api_import_sql(h, n):
                     b = src.read(1 << 20)
                     if not b:
                         break
-                    dst.write(b)
                     done += len(b)
+                    if done > MAX_IMPORT:
+                        raise ValueError('Expanded SQL exceeds limit')
+                    require_space(work, done + len(b))
+                    dst.write(b)
                     sql_job('unzip', min(done, total), total)
         with open(sql, 'rb') as f:
             if b'\x00' in f.read(4096):
@@ -4204,7 +4448,7 @@ def api_import_sql(h, n):
         sql_job('error', 0, 0, str(e))
         raise
     finally:
-        for p in {raw, sql, db, db + '-wal', db + '-shm'}:
+        for p in {raw, sql, db, db + '-wal', db + '-shm', db + '-journal'}:
             try:
                 os.remove(p)
             except OSError:
@@ -4387,15 +4631,16 @@ def serve_export(h):
 def serve_image(h, params):
     iid = params.get('id', [''])[0]
     rows = q('SELECT Path FROM BaseItemImageInfos WHERE Id = ?', (iid,))
-    data = read_protected(rows[0]['Path']) if rows else None
+    data = thumbnail(rows[0]['Path']) if rows else None
     if data is None:
         h.send_error(404)
         return
-    ctype = mimetypes.guess_type(rows[0]['Path'])[0] or 'image/jpeg'
+    ctype = 'image/png'
     h.send_response(200)
     h.send_header('Content-Type', ctype)
     h.send_header('Content-Length', str(len(data)))
-    h.send_header('Cache-Control', 'max-age=300')
+    h.send_header('X-Content-Type-Options', 'nosniff')
+    h.send_header('Cache-Control', 'private, no-store')
     h.end_headers()
     h.wfile.write(data)
 
@@ -4411,45 +4656,61 @@ def cookie_authorized(h):
     """Czy żądanie ma ciasteczko sesji ustawione przez stronę programu."""
     for part in (h.headers.get('Cookie') or '').split(';'):
         name, _, value = part.strip().partition('=')
-        if name == TOKEN_COOKIE and value == CFG['token']:
+        if name == TOKEN_COOKIE and token_ok(value):
             return True
     return False
 
 
 def get_authorized(h, params):
-    """GET-y API i obrazów: token z nagłówka/pola t albo ciasteczko sesji."""
-    if h.headers.get('X-Token') == CFG['token']:
-        return True
-    if (params.get('t') or [''])[0] == CFG['token']:
-        return True
-    return cookie_authorized(h)
+    return token_ok(h.headers.get('X-Token')) or cookie_authorized(h)
 
 
 def host_ok(value):
-    """Dozwolone Host: localhost, własny --host i (tylko dla wildcardu) dowolny IP. Blokuje domeny."""
-    h = (value or '').strip()
-    if not h:
+    match = re.fullmatch(r'(\[[0-9a-fA-F:]+\]|[a-zA-Z0-9.-]+)(?::([0-9]{1,5}))?', value or '')
+    if not match:
         return False
-    if h.startswith('['):
-        end = h.find(']')
-        host = h[1:end] if end > 0 else h
-    elif h.count(':') == 1:
-        host = h.rsplit(':', 1)[0]
-    else:
-        host = h
-    host = host.lower().rstrip('.')
-    if host in ('localhost', '127.0.0.1', '::1'):
-        return True
+    host, port = match.groups()
+    if port and (not 0 < int(port) <= 65535 or
+                 (CFG.get('own_port') and int(port) != CFG['own_port'])):
+        return False
+    host = host.strip('[]').lower()
     own = (CFG.get('own_host') or '').lower()
-    if host == own:
+    if host in ('localhost', '127.0.0.1', '::1'):
         return True
     try:
         ipaddress.ip_address(host)
     except ValueError:
         return False
-    # 0.0.0.0 / :: celowo wystawiają panel w LAN; przy konkretnym --host
-    # akceptujemy tylko ten adres (plus localhost wyżej).
-    return own in ('0.0.0.0', '::')
+    return host == own or own in ('0.0.0.0', '::')
+
+
+def token_ok(value):
+    return isinstance(value, str) and value.isascii() and secrets.compare_digest(value, CFG['token'])
+
+
+class RemoteAuth:
+    def __init__(self, password):
+        self.expected = 'Basic ' + base64.b64encode(('editor:' + password).encode()).decode()
+        self.failures = {}
+        self.lock = threading.Lock()
+
+    def status(self, ip, value):
+        now = time.monotonic()
+        with self.lock:
+            self.failures = {k: v for k, v in self.failures.items() if v[1] > now}
+            attempts, until = self.failures.get(ip, (0, now + 60))
+            if attempts >= 5 or (not attempts and len(self.failures) >= 512):
+                return 429
+            if value and value.isascii() and secrets.compare_digest(value, self.expected):
+                self.failures.pop(ip, None)
+                return 200
+            if value:
+                self.failures[ip] = (attempts + 1, until)
+            return 401
+
+
+def script_json(value):
+    return json.dumps(value, ensure_ascii=True).replace('<', r'\u003c').replace('>', r'\u003e').replace('&', r'\u0026')
 
 
 def page_html():
@@ -4457,19 +4718,66 @@ def page_html():
     platform = platform_name()
     mode = 'limited' if platform == 'windows' else priv_mode()
     label = priv_label(platform, mode)
-    return (html_template().replace('__SAVED_THEME__', theme if theme in ('auto', 'light', 'dark') else '')
-                .replace('__PRIV_CLASS__', label)
-                .replace('__PRIV_LABEL__', label.upper())
-                .replace('__TOKEN__', CFG['token'])
-                .replace('__I18N__', json.dumps(TEXT, ensure_ascii=False))
-                .replace('__LANGS__', json.dumps(list(LANGS)))
-                .replace('__LANGNAMES__', json.dumps(LANG_NAMES, ensure_ascii=False))
-                .replace('__VERSION__', APP_VERSION))
+    values = {'SAVED_THEME': theme if theme in ('auto', 'light', 'dark') else '',
+              'PRIV_CLASS': label, 'PRIV_LABEL': label.upper(), 'TOKEN': CFG['token'],
+              'I18N': script_json(TEXT), 'LANGS': script_json(list(LANGS)),
+              'LANGNAMES': script_json(LANG_NAMES), 'VERSION': APP_VERSION}
+    return re.sub(r'__([A-Z0-9_]+?)__', lambda m: values.get(m[1], m[0]), html_template())
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 30
+
+    def access(self):
+        if len(self.headers.get_all('Host', [])) != 1 or not host_ok(self.headers['Host']):
+            self.send_json({'error': tr('e_bad_host')}, 403)
+            return False
+        auth = CFG.get('remote_auth')
+        if not auth:
+            return True
+        host = urlparse('https://' + self.headers['Host'])
+        if host.hostname != self.connection.getsockname()[0] or (host.port or 443) != CFG['own_port']:
+            self.send_error(403)
+            return False
+        status = auth.status(self.client_address[0], self.headers.get('Authorization'))
+        if status != 200:
+            self.send_response(status)
+            if status == 401:
+                self.send_header('WWW-Authenticate', 'Basic realm="Jellyfin DB Editor", charset="UTF-8"')
+            else:
+                self.send_header('Retry-After', '60')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return False
+        return True
+
+    def body_size(self, path):
+        lengths = self.headers.get_all('Content-Length', [])
+        if 'Transfer-Encoding' in self.headers or len(lengths) != 1 or not re.fullmatch(r'[0-9]{1,12}', lengths[0]):
+            raise ValueError('Invalid Content-Length')
+        n = int(lengths[0])
+        if path in IMPORTS:
+            if not 0 < n <= MAX_IMPORT:
+                raise ValueError('Invalid import size')
+            if path != '/api/import-backup':
+                require_space(work_tmp(), 2 * n)
+        elif n > (65536 if path.startswith('/api/export') else 16 << 20):
+            raise ValueError('Request too large')
+        return n
+
+    def read_body(self, n):
+        data = self.rfile.read(n)
+        if len(data) != n:
+            raise ValueError('Incomplete request')
+        return data
+
     def log_message(self, *a):
         pass
+
+    def report_failure(self, exc, code=500):
+        ref = secrets.token_hex(5)
+        print(f'Editor request {ref}: {type(exc).__name__}', file=sys.stderr)
+        self.send_json({'error': f'Operation failed ({ref})'}, code)
 
     def send_json(self, obj, code=200):
         data = json.dumps(obj, ensure_ascii=False).encode('utf-8')
@@ -4480,9 +4788,23 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
-        global ACTIVE_POSTS
+        _set_lang(self.headers)
+        if not self.access():
+            return
         # Refuse a restart while another tab is changing the working copy,
         # including requests still reading their body before acquiring LOCK.
+        if urlparse(self.path).path in IMPORTS:
+            if not IMPORT_SLOT.acquire(blocking=False):
+                self.send_json({'error': 'Import already in progress'}, 409)
+                return
+            try:
+                return self.tracked_post()
+            finally:
+                IMPORT_SLOT.release()
+        return self.tracked_post()
+
+    def tracked_post(self):
+        global ACTIVE_POSTS
         if urlparse(self.path).path == '/api/updates':
             return self.handle_post()
         with UPDATE_LOCK:
@@ -4497,10 +4819,6 @@ class Handler(BaseHTTPRequestHandler):
                 ACTIVE_POSTS -= 1
 
     def handle_post(self):
-        _set_lang(self.headers)
-        if not host_ok(self.headers.get('Host')):
-            self.send_json({'error': tr('e_bad_host')}, 403)
-            return
         u = urlparse(self.path)
         try:
             if u.path not in ('/api/delete', '/api/upload', '/api/reload', '/api/open', '/api/load', '/api/jellyfin',
@@ -4512,10 +4830,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if u.path in ('/api/export', '/api/export-sql'):
                 # Pobieranie przez formularz POST: token nie trafia do URL/historii przeglądarki.
-                n = int(self.headers.get('Content-Length') or 0)
-                form = parse_qs((self.rfile.read(n) if n else b'').decode('utf-8', 'replace'))
+                n = self.body_size(u.path)
+                form = parse_qs((self.read_body(n) if n else b'').decode('utf-8', 'replace'))
                 token = self.headers.get('X-Token') or (form.get('t') or [''])[0]
-                if token != CFG['token']:
+                if not token_ok(token):
                     self.send_json({'error': tr('e_bad_token')}, 403)
                     return
                 if STATE['con'] is None:
@@ -4526,13 +4844,13 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     serve_export_sql(self, form)
                 return
-            if self.headers.get('X-Token') != CFG['token']:
+            if not token_ok(self.headers.get('X-Token')):
                 self.send_json({'error': tr('e_bad_token')}, 403)
                 return
             if STATE['con'] is None and u.path not in NODB_OK:
                 self.send_json({'error': tr('e_no_db'), 'nodb': True, 'loading': STATE.get('loading', False)}, 409)
                 return
-            n = int(self.headers.get('Content-Length') or 0)
+            n = self.body_size(u.path)
             if u.path == '/api/load':  # plik bazy z komputera (surowe bajty)
                 fd, path = tempfile.mkstemp(prefix='jfup_', suffix='.db', dir=work_tmp())
                 try:
@@ -4546,7 +4864,7 @@ class Handler(BaseHTTPRequestHandler):
                             while left > 0:
                                 chunk = self.rfile.read(min(1 << 20, left))
                                 if not chunk:
-                                    break
+                                    raise ValueError('Incomplete database upload')
                                 f.write(chunk)
                                 left -= len(chunk)
                         except (socket.timeout, TimeoutError):
@@ -4568,7 +4886,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == '/api/import-sql':  # dump SQL z komputera (surowe bajty)
                 self.send_json(api_import_sql(self, n))
                 return
-            body = json.loads(self.rfile.read(n) or b'{}')
+            body = json.loads(self.read_body(n) or b'{}')
             if u.path == '/api/updates':
                 if (CFG.get('own_host') not in ('127.0.0.1', 'localhost', '::1')
                         or not ipaddress.ip_address(self.client_address[0]).is_loopback):
@@ -4639,15 +4957,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({'error': str(e), 'need_admin': True}, 403)
         except SchemaWarning as e:
             self.send_json({'error': str(e), 'schema': True, 'schema_missing': getattr(e, 'missing', [])}, 409)
-        except (ValueError, RuntimeError, sqlite3.Error, OSError) as e:
-            self.send_json({'error': str(e)}, 400)
+        except (sqlite3.Error, OSError) as e:
+            self.report_failure(e, 400)
+        except (ValueError, RuntimeError) as e:
+            self.send_json({'error': str(e)[:512]}, 400)
         except Exception as e:
-            self.send_json({'error': repr(e)}, 500)
+            self.report_failure(e)
 
     def do_GET(self):
         _set_lang(self.headers)
-        if not host_ok(self.headers.get('Host')):
-            self.send_json({'error': tr('e_bad_host')}, 403)
+        if not self.access():
             return
         u = urlparse(self.path)
         p = parse_qs(u.query)
@@ -4659,13 +4978,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({'error': tr('e_no_db'), 'nodb': True, 'loading': STATE.get('loading', False)}, 409)
                 return
             if u.path == '/':
-                data = page_html().encode('utf-8')
+                nonce = secrets.token_hex(18)
+                data = page_html().replace('<script>', f'<script nonce="{nonce}">').encode('utf-8')
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
                 self.send_header('Content-Length', str(len(data)))
-                self.send_header('Set-Cookie', f'{TOKEN_COOKIE}={CFG["token"]}; Path=/; HttpOnly; SameSite=Strict')
+                self.send_header('Set-Cookie', f'{TOKEN_COOKIE}={CFG["token"]}; Path=/; HttpOnly; SameSite=Strict' + ('; Secure' if CFG.get('remote_auth') else ''))
                 self.send_header('X-Frame-Options', 'DENY')
-                self.send_header('Content-Security-Policy', "frame-ancestors 'none'")
+                self.send_header('Content-Security-Policy', f"default-src 'none'; script-src 'nonce-{nonce}'; "
+                                 "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+                                 "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
                 self.send_header('Referrer-Policy', 'no-referrer')
                 self.send_header('Cache-Control', 'no-store')
                 self.end_headers()
@@ -4673,6 +4995,7 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path == '/api/info':
                 self.send_json({'src': STATE['src'], 'dirty': STATE['dirty'], 'kind': STATE['kind'], 'label': STATE['label'],
                                 'repair': STATE.get('repair'),
+                                'session_backup': bool(STATE.get('session_bak')),
                                 'nodb': STATE['con'] is None,
                                 'platform': platform_name(),
                                 'nodb_reason': (tr(STATE['nodb_reason_key'], **STATE.get('nodb_reason_args', {}))
@@ -4702,8 +5025,8 @@ class Handler(BaseHTTPRequestHandler):
             elif u.path == '/api/history':
                 self.send_json(api_history(p))
             elif u.path == '/api/jellyfin':
-                if p.get('refresh') or JF['state'] == 'unknown':
-                    JF.update(jf_detect())
+                if p.get('refresh') or JF['state'] in ('unknown', 'starting'):
+                    JF.update(connection_status())
                 self.send_json(JF)
             elif u.path == '/api/priv':
                 self.send_json(priv_state())
@@ -4715,10 +5038,6 @@ class Handler(BaseHTTPRequestHandler):
                     out['running'] = bool(st and (st.get('running') or st.get('start_pending')))
                     out['state'] = st.get('state') if st else None
                 self.send_json(out)
-            elif u.path == '/api/export':
-                serve_export(self)
-            elif u.path == '/api/export-sql':
-                serve_export_sql(self, p)
             elif u.path == '/api/sqljob':
                 self.send_json(STATE.get('sqljob') or {})
             elif u.path == '/api/job':
@@ -4736,10 +5055,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({'error': str(e), 'need_admin': True}, 403)
         except ValueError as e:
             self.send_json({'error': str(e)}, 400)
-        except (RuntimeError, sqlite3.Error) as e:
-            self.send_json({'error': str(e)}, 400)
+        except RuntimeError as e:
+            self.send_json({'error': str(e)[:512]}, 400)
+        except (sqlite3.Error, OSError) as e:
+            self.report_failure(e, 400)
         except Exception as e:  # log po stronie serwera, klient dostaje ogólny komunikat
-            print(f'GET {u.path}: {e!r}', file=sys.stderr)
+            print('GET failed:', type(e).__name__, file=sys.stderr)
             try:
                 self.send_response(500)
                 self.send_header('Content-Type', 'text/plain; charset=utf-8')
@@ -5037,6 +5358,9 @@ def main():
     ap.add_argument('--pick-dialog', choices=('db', 'dir'), help=argparse.SUPPRESS)
     ap.add_argument('--db', default=None,
                     help='ścieżka bazy (domyślnie: zapisana w configu lub automatycznie wykryta)')
+    ap.add_argument('--image-dir', action='append', default=[], help='Trusted extra directory for elevated image reads (repeatable)')
+    ap.add_argument('--tls-cert')
+    ap.add_argument('--tls-key')
     ap.add_argument('--host', default='127.0.0.1')
     ap.add_argument('--port', type=int, default=8099)
     ap.add_argument('--no-browser', action='store_true')
@@ -5045,6 +5369,8 @@ def main():
     ap.add_argument('--no-service-check', action='store_true',
                     help='nie blokuj Upload, gdy Jellyfin działa')
     a = ap.parse_args()
+    global IMAGE_ROOTS
+    IMAGE_ROOTS = approved_images(a.image_dir)
     if a.elevated_helper:
         return run_elevated_helper(a.elevated_helper[0], a.elevated_helper[1])
     if a.pick_dialog:
@@ -5053,9 +5379,24 @@ def main():
         _loopback = ipaddress.ip_address(a.host).is_loopback
     except ValueError:
         _loopback = a.host.lower() == 'localhost'
+    tls = None
+    CFG.pop('remote_auth', None)
     if not _loopback:
-        print(f'UWAGA: --host {a.host} wystawia panel poza localhost. '
-              'Każdy, kto ma dostęp sieciowy do tego adresu, może otworzyć interfejs i zarządzać bazą.')
+        if not (a.tls_cert and a.tls_key):
+            ap.error('LAN requires --tls-cert and --tls-key. Alternatively use Cockpit or an SSH tunnel.')
+        try:
+            ipaddress.IPv4Address(a.host)
+        except ValueError:
+            ap.error('Use a numeric IPv4 address for LAN access')
+        import getpass
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.minimum_version = ssl.TLSVersion.TLSv1_2
+        tls.load_cert_chain(a.tls_cert, a.tls_key)
+        password = getpass.getpass('HTTPS password for editor (minimum 16 characters): ')
+        if len(password.strip()) < 16:
+            ap.error('Password too short')
+        CFG['remote_auth'] = RemoteAuth(password)
+        del password
     STATE['dialog'] = dialog_available()
     try:
         html_template()
@@ -5099,7 +5440,9 @@ def main():
         raise SystemExit(tr('e_no_port'))
     CFG['own_port'] = srv.server_address[1]
     CFG['own_host'] = a.host
-    url = f'http://{a.host}:{srv.server_address[1]}'
+    if tls:
+        srv.socket = tls.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
+    url = ('https' if tls else 'http') + f'://{a.host}:{srv.server_address[1]}'
     url_file = os.environ.get('JF_URL_FILE')
     if url_file:
         try:

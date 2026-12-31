@@ -1,4 +1,6 @@
 import hashlib
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 import io
 import json
 import os
@@ -25,6 +27,12 @@ class UpdateTests(unittest.TestCase):
                           digest='sha256:' + hashlib.sha256(self.payload).hexdigest(),
                           size=len(self.payload))
         self.release = dict(tag_name='v1.0.10', draft=False, prerelease=False, assets=[self.asset])
+        key = Ed25519PrivateKey.generate()
+        keys = patch.object(u, "UPDATE_KEYS", (key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex(),))
+        keys.start()
+        self.addCleanup(keys.stop)
+        self.signature = key.sign(u.signature_message("1.0.10", self.asset["name"], self.asset["size"],
+                                                      self.asset["digest"][7:]))
         self.up = self.create()
 
     def create(self):
@@ -33,8 +41,33 @@ class UpdateTests(unittest.TestCase):
     def request(self, url):
         if url == u.API:
             return io.BytesIO(json.dumps(self.release).encode())
+        if url == self.url + ".sig":
+            return io.BytesIO(self.signature)
         self.assertEqual(url, self.url)
         return io.BytesIO(self.payload)
+
+    def test_signature_is_bound_to_release_and_asset(self):
+        args = ["1.0.10", self.asset["name"], self.asset["size"], self.asset["digest"][7:]]
+        u.verify_update(self.signature, *args)
+        for i, bad in enumerate(("1.0.11", "wrong", 0, "0" * 64)):
+            with self.assertRaises(ValueError):
+                u.verify_update(self.signature, *args[:i], bad, *args[i+1:])
+        for sig in (b"", self.signature + b"x", bytes(64)):
+            with self.assertRaises(ValueError):
+                u.verify_update(sig, *args)
+        with patch.object(u, "UPDATE_KEYS", ()), self.assertRaises(ValueError):
+            u.verify_update(self.signature, *args)
+
+    def test_failed_handoff_log(self):
+        self.up.path = self.root / 'wrong.deb'
+        self.up.path.write_bytes(b'changed')
+        self.up.asset = dict(version='1.0.10', digest='0'*64)
+        self.up.armed = True
+        with self.assertRaises(ValueError):
+            self.up.finish()
+        result = json.loads(Path(str(self.cache) + '.result').read_text())
+        self.assertEqual(result['result'], 'handoff-failed')
+        self.assertFalse(self.up.armed)
 
     def test_only_stable_upgrades(self):
         self.assertEqual(u.API, 'https://api.github.com/repos/falezor/Jellyfin-Database-editor/releases/latest')
@@ -46,6 +79,26 @@ class UpdateTests(unittest.TestCase):
                               dict(tag_name='dev'), dict(tag_name='v1.0.11-beta')):
                 with patch.dict(self.release, overrides), self.assertRaises(u.InvalidRelease):
                     u.latest('1.0.9', 'deb')
+
+    def test_local_build_to_stable(self):
+        self.assertLess(u.version('1.0.4.9'), u.version('1.0.4.23'))
+        for kind in ('windows', 'deb'):
+            name = u.filenames(kind, '1.0.5')[0]
+            url = f'https://github.com/{u.REPO}/releases/download/v1.0.5/{name}'
+            with patch.object(u, 'request', self.request), patch.dict(self.release, tag_name='v1.0.5'), \
+                    patch.dict(self.asset, name=name, browser_download_url=url):
+                local = u.Updater('1.0.4.23', self.cache, self.root / 'files', kind)
+                local.worker('check')
+                self.assertEqual(local.asset['name'], name)
+                cached = u.Updater(local.current, self.cache, local.folder, kind)
+                self.assertTrue(cached.status()['available'])
+                self.assertFalse(u.latest('1.0.5.1', kind)['newer'])
+        with patch.object(u, 'request', self.request), patch.dict(self.release, tag_name='v1.0.5.1'):
+            with self.assertRaises(u.InvalidRelease):
+                u.latest('1.0.4.23', 'deb')
+        for bad in ('1.0.4.', '1.0.4.23.1', '1.0.4.23-dev'):
+            with self.assertRaises(u.InvalidRelease):
+                u.version(bad)
 
     def test_assets(self):
         for kind, suffix in [('windows', '_setup.exe'), ('portable', '_portable.zip'),
@@ -89,6 +142,13 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(self.up.error, 'offline')
             self.create().start('auto')
             self.assertEqual(req.call_count, 1)
+
+    def test_unsigned_download_fails_closed(self):
+        with patch.object(u, 'request', side_effect=self.request), patch.object(u, 'UPDATE_KEYS', ()):
+            self.up.worker('check')
+            self.up.worker('download')
+            self.assertEqual(self.up.error, 'invalid')
+            self.assertIsNone(self.up.path)
 
     def test_untrusted_cache_and_bad_download(self):
         with patch.object(u, 'request', side_effect=self.request) as req:

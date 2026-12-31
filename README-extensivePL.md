@@ -1,6 +1,6 @@
 # jf_browser — dokumentacja projektu
 
-Stan na 28 grudnia 2026, **wersja 1.0.4** (lokalne repo git).
+Stan na 31 grudnia 2026, **wersja 1.0.5** (lokalne repo git).
 
 Pliki programu:
 
@@ -27,6 +27,18 @@ Powód powstania: Jellyfin 10.10+ potrafi nie usunąć martwego wpisu (błąd `F
 
 Program **nie modyfikuje plików mediów** i nie dotyka oryginalnej bazy poza przyciskami Upload/Revert.
 
+### Wymiana backupów z Cockpitem
+
+W **Historii** wybierz **Eksportuj .jfbackup** przy zapisanej kopii.
+Program zapisze plik w głównym folderze backupów i wyświetli ścieżkę.
+Wtyczka Cockpit od wersji 0.9.1 pozwala go wczytać przez **Importuj backup**.
+W drugą stronę użyj eksportu we wtyczce i wybierz **Historia → Importuj backup**
+w aplikacji. Zaimportowany plik pojawi się na liście ręcznych kopii.
+Przywrócenie wymaga osobnego potwierdzenia. Ścieżki do mediów nie są konwertowane.
+
+Plik zawiera pełną bazę, w tym prywatne dane kont. Nie jest zaszyfrowany.
+Suma SHA-256 wykrywa uszkodzenia. Importuj tylko pliki z zaufanego źródła.
+
 ### Naprawa bazy
 
 Otwórz kopię roboczą i wybierz **Naprawa bazy**. Przycisk **?** obok wyświetla opis.
@@ -43,9 +55,9 @@ Wyślij je osobno przez **Upload**. Pozostałe naruszenia wymagają osobnej anal
 
 Wydania dla Windows obsługują Windows 10 i 11 w architekturze x64. Dostępne są instalatory online i offline oraz wersja przenośna ZIP.
 
-### Uruchomienie na Linuksie
+Do uruchomienia programu ze źródeł na Linuksie potrzebne są poniższe składniki.
 
-- Python 3 (tylko biblioteka standardowa), Linux (wykrywanie dysków korzysta z `/proc` i `/etc/fstab`).
+- Python 3 z Pillow i cryptography (`python3 -m pip install Pillow cryptography`), Linux (wykrywanie dysków korzysta z `/proc` i `/etc/fstab`).
 - Przeglądarka graficzna.
 
 ```bash
@@ -56,9 +68,7 @@ sudo python3 jf_browser.py
 
 Bez uprawnień do bazy program startuje mimo to (ekran konfiguracji/„Nie wczytano bazy"), a uprawnienia można włączyć w UI hasłem sudo.
 
-### Różnice między platformami
-
-Tryb ADMIN (sudo) dotyczy Linuksa i jest tam opcjonalny. **Windows** nie używa sudo — program działa jako LIMITED, a operacje wymagające administratora (usługa Jellyfina, zapis chronionej bazy, `.bak`) uruchamiają jednorazowy pomocnik przez UAC. Przycisk ADMIN pozostaje wyłączony. Serwer nadal odrzuca `POST /api/priv {action:enable}`. **macOS** korzysta z WebKit. Wybierz obraz DMG lub instalator PKG odpowiedni dla procesora Apple lub Intel.
+**Platformy:** tryb ADMIN (sudo) dotyczy Linuksa i jest tam opcjonalny. **Windows** nie używa sudo — program działa jako LIMITED, a operacje wymagające administratora (usługa Jellyfina, zapis chronionej bazy, `.bak`) uruchamiają jednorazowy pomocnik przez UAC. Przycisk ADMIN pozostaje wyłączony; serwer nadal odrzuca `POST /api/priv {action:enable}`. **macOS** korzysta z WebKit. Wybierz obraz DMG lub instalator PKG odpowiedni dla procesora Apple lub Intel.
 
 **Windows — różnice:** systemowe okno wyboru pliku nie wymaga sudo (osobny proces Tk z ukrytą konsolą), „Wczytaj bazę z innej ścieżki" otwiera okno w aplikacji (Enter = OK, Esc = anuluj), a anulowanie wyboru pliku nie blokuje interfejsu. Domyślna propozycja ścieżki jest dobierana wg systemu (`C:\...` na Windows, `/...` na Linuksie), a nie z bieżącego wpisu. Ścieżka w formacie innego systemu (np. `/var/...` na Windows) jest odrzucana czytelnym komunikatem zamiast próby otwarcia ścieżki względnej; dotyczy to także `--db` — taka ścieżka jest pomijana i używana jest domyślna platformy. Komunikaty o braku bazy pokazują więc ścieżkę w formacie bieżącego systemu. Domyślne bazy: `%ProgramData%\Jellyfin\Server\data\jellyfin.db` i `%LOCALAPPDATA%\jellyfin\data\jellyfin.db`. Sterowanie usługą Jellyfina działa przez usługę Windows (`JellyfinServer` lub wykryta usługa Jellyfin); przyciski start/stop używają pomocnika UAC, gdy użytkownik nie ma bezpośrednich uprawnień.
 
@@ -71,7 +81,7 @@ Gdy brakuje WebView2, instalator Windows pokazuje opcjonalne pole wyboru. Warian
 | Flaga | Domyślnie | Znaczenie |
 |---|---|---|
 | `--db` | automatycznie | ścieżka bazy: podana → `db_path` z configu → wykryta domyślna → domyślna platformy; ścieżka w formacie innego systemu jest pomijana (z ostrzeżeniem w konsoli) i używana jest domyślna platformy |
-| `--host` | `127.0.0.1` | adres serwera lokalnego; wartość spoza localhost wystawia panel na sieć i wypisuje ostrzeżenie |
+| `--host` | `127.0.0.1` | adres nasłuchu. Poza localhost wymagane HTTPS, adres IPv4 i logowanie |
 | `--port` | `8099` | port; zajęty → kolejne (do +9) |
 | `--no-browser` | wyłączone | nie otwieraj przeglądarki |
 | `--jf-service` | wykrywane | `systemd:nazwa`, `docker:nazwa_kontenera` albo `windows:JellyfinServer` |
@@ -132,12 +142,11 @@ Ustawienia → **Zmień folder danych…** przenosi `history/` i `backups/` prog
 
 Zabezpieczenia:
 
-- serwer słucha tylko na `127.0.0.1`,
-- **walidacja nagłówka `Host`**: dozwolone są `localhost`, dokładnie wartość `--host`, a dowolny literał IP tylko przy `--host 0.0.0.0`/`::`; domeny są odrzucane (ochrona przed DNS rebinding),
-- losowy token (16 bajtów hex) wstawiany do strony; POST wymaga `X-Token`, a eksport idzie przez formularz POST z polem `t` (GET `?t=` zostaje dla zgodności),
-- **GET-y API i `/img` wymagają sesji**: ciasteczko `jfb_token` ustawiane przez `/` (HttpOnly, SameSite=Strict), nagłówek `X-Token` albo pole `t`; cross-site `<img>` nie ma dostępu,
+- domyślnie serwer słucha na `127.0.0.1`. Dostęp przez LAN wymaga zgodności adresu i portu w nagłówku Host z adresem połączenia,
+- losowy token (16 bajtów hex) wstawiany do strony; POST wymaga `X-Token`, a eksport idzie przez formularz POST z polem `t`,
+- **GET-y API i `/img` wymagają sesji**: ciasteczko `jfb_token` ustawiane przez `/` (HttpOnly, SameSite=Strict), lub nagłówek `X-Token`; cross-site `<img>` nie ma dostępu,
 - strona jest wysyłana z `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `Referrer-Policy: no-referrer` i `Cache-Control: no-store`,
-- przy `--host` poza localhost program wypisuje ostrzeżenie, że panel będzie dostępny w sieci,
+- w trybie sieciowym logowanie chroni stronę i API, a ciasteczko sesyjne ma atrybut Secure,
 - **blokada usuwania z niedostępnego dysku** (patrz sekcja 8),
 - przed Upload sprawdzenie, czy Jellyfin nie działa,
 - `PRAGMA quick_check` nowej bazy przed podmianą,
@@ -240,6 +249,14 @@ Osobny przycisk **Backup kopii roboczej** w prawym panelu zapisuje aktualną kop
 
 Limity: lista jest stronicowana po 2 000 (`Pokaż więcej` do końca wyników, API `limit` maks. 5 000); problemy do 5 000 — gdy jest ich więcej, tytuł pokazuje „Problemy: 5000 z N wpisów (limit)".
 
+### Aktualizacje aplikacji desktopowej
+
+W **Ustawienia → Aktualizacje** można wyłączyć domyślne sprawdzanie co 24 godziny lub użyć przycisku **Sprawdź teraz**. Kontrola działa w tle przy otwartym edytorze lub po kolejnym uruchomieniu. Wynik i preferencje są zapisywane obok ustawień programu. Edytor odpytuje wyłącznie [publiczne stabilne wydania](https://github.com/falezor/Jellyfin-Database-editor/releases/latest). Do GitHuba nie wysyła bazy ani jej ścieżek.
+
+Kliknij numer nowszej wersji na górnym pasku, aby zobaczyć opis zmian. Pobieranie wymaga zwykłego konta i kliknięcia **Pobierz aktualizację**. Edytor sprawdza rozmiar i sumę SHA-256 z metadanych GitHuba. Plik zostaje w osobnym podfolderze `~/Downloads`.
+
+Najpierw zakończ operacje i zapisz lub odrzuć oczekujące zmiany. W zainstalowanej wersji Windows wybierz **Zaktualizuj i uruchom ponownie** i zaakceptuj UAC. Po zamknięciu edytora program pomocniczy sprawdza ponownie sumę pełnego instalatora, uruchamia go bez kreatora, weryfikuje zainstalowaną wersję i otwiera edytor jako zwykły użytkownik. Po anulowaniu UAC uruchom edytor ręcznie. Na macOS i Debianie można zlecić otwarcie instalatora przy zamknięciu okna. W przypadku portable, ZIP ze źródłami i AppImage po zamknięciu edytora podmień program ręcznie, zachowując dane i ustawienia.
+
 ## 8. Usuwanie
 
 - `DELETE FROM BaseItems WHERE Id IN (…)` w jednej transakcji na kopii roboczej (paczki po 500, max 50 000).
@@ -272,9 +289,9 @@ Serwer: odmowa dla bazy „z komputera" i bez zmian; blokada przy działającym 
 
 - **Z innej ścieżki** — `POST /api/open` (Upload możliwy).
 - **Z komputera** — `POST /api/load` (surowe bajty, nagłówek `X-Filename`), sprawdzany nagłówek SQLite i tabela `BaseItems`; rodzaj `upload` (tylko eksport).
-- **Import SQL** — `POST /api/import-sql` (surowe bajty, `X-Filename`): dump `.sql`/`.sql.gz` jest przesyłany strumieniowo, rozpakowywany, wykonywany przez `sqlite3` CLI (jeśli jest w systemie) albo przez wbudowany parser strumieniowy, a gotowa baza trafia jako kopia robocza (`kind=upload`). Postęp: `/api/sqljob`.
+- **Import SQL** przez `POST /api/import-sql` przyjmuje surowe bajty i nazwę w `X-Filename`. Biblioteka SQLite Pythona przetwarza strumieniowo pliki `.sql` i `.sql.gz`. Import odrzuca polecenia powłoki, dołączanie zewnętrznych baz, tworzenie tabel wirtualnych i niedozwolone ustawienia PRAGMA. Baza trafia do kopii roboczej (`kind=upload`). Postęp udostępnia `/api/sqljob`.
 - **Eksport SQL** — formularz POST `/api/export-sql` z polem `t=<token>` (i `gz=1` dla `.sql.gz`): pełny dump `iterdump()` z kopii roboczej; token nie trafia do URL/historii przeglądarki.
-- **Eksport** — formularz POST `/api/export` z polem `t=<token>` → `jellyfin-kopia-robocza_<data>.db`. Stare GET `?t=` nadal działa dla zgodności.
+- **Eksport** — formularz POST `/api/export` z polem `t=<token>` → `jellyfin-kopia-robocza_<data>.db`. Token w URL nie jest już obsługiwany.
 
 ## 12. Tryby LIMITED / ADMIN
 
@@ -290,7 +307,7 @@ Na **Windows** tryb ADMIN (sudo) nie istnieje: `GET /api/priv` zwraca `platform:
 
 ## 13. API HTTP (lokalne)
 
-GET-y `/api/*` i `/img` wymagają ciasteczka sesji ustawianego przez `/` (HttpOnly, SameSite=Strict), nagłówka `X-Token` albo pola `t`. POST-y wymagają `X-Token` (poza formularzami eksportu).
+GET-y `/api/*` i `/img` wymagają ciasteczka sesji ustawianego przez `/` (HttpOnly, SameSite=Strict), lub nagłówka `X-Token`. POST-y wymagają `X-Token` (poza formularzami eksportu).
 
 | Trasa | Metoda | Token | Opis |
 |---|---|---|---|
@@ -304,7 +321,7 @@ GET-y `/api/*` i `/img` wymagają ciasteczka sesji ustawianego przez `/` (HttpOn
 | `/api/problems` | GET | – | problemy `{items, total, limit}` |
 | `/api/disks` | GET | – | dyski (`refresh=1` przelicza statusy): `disks` (foldery) i `mounts` (punkty montowania) |
 | `/img` | GET | – | obraz po `id` |
-| `/api/export` | GET / POST | `?t=` / pole `t` | kopia robocza; POST z formularza nie ujawnia tokenu w URL/historii |
+| `/api/export` | POST | pole `t` lub `X-Token` | kopia robocza; POST z formularza nie ujawnia tokenu w URL/historii |
 | `/api/jellyfin` | GET / POST | POST | stan; akcje `test`, `save`, `scan` |
 | `/api/priv` | GET / POST | POST | tryb + `platform` + `label` (`user`/`sudo`/`admin`/`root`); `enable` (hasło), `disable`; Windows: `enable` → 400 |
 | `/api/service` | GET / POST | POST | usługa; `start`, `stop` |
@@ -315,7 +332,7 @@ GET-y `/api/*` i `/img` wymagają ciasteczka sesji ustawianego przez `/` (HttpOn
 | `/api/job` | GET | – | postęp operacji (np. reload: fazy i bajty) |
 | `/api/sqljob` | GET | – | postęp importu SQL (faza, bajty) |
 | `/api/import-sql` | POST | tak | surowy dump SQL / `.sql.gz` (`X-Filename`) |
-| `/api/export-sql` | GET / POST | `?t=` / pole `t` | dump SQL (`gz=1` → `.sql.gz`); POST jak wyżej |
+| `/api/export-sql` | POST | pole `t` lub `X-Token` | dump SQL (`gz=1` → `.sql.gz`); POST jak wyżej |
 | `/api/orphans` | GET / POST | POST | sieroty w tabelach powiązanych; GET zwraca próbki, POST `{clean:true}` usuwa i zwraca `removed`/`total` |
 | `/api/settings` | POST | tak | `history_max`, `data_dir` |
 | `/api/delete` | POST | tak | `ids`, `force` |
@@ -373,28 +390,6 @@ Wykonane na kopii bazy użytkownika (2 tabele) oraz w przeglądarce (Chromium w 
 
 ### Zmiany w 1.0.3
 
-### Aktualizacje aplikacji desktopowej
-
-W **Ustawienia → Aktualizacje** można wyłączyć domyślne sprawdzanie co 24 godziny lub użyć przycisku **Sprawdź teraz**. Kontrola działa w tle przy otwartym edytorze lub po kolejnym uruchomieniu. Wynik i preferencje są zapisywane obok ustawień programu. Edytor odpytuje wyłącznie [publiczne stabilne wydania](https://github.com/falezor/Jellyfin-Database-editor/releases/latest). Do GitHuba nie wysyła bazy ani jej ścieżek.
-
-Kliknij numer nowszej wersji na górnym pasku, aby zobaczyć opis zmian. Pobieranie wymaga zwykłego konta i kliknięcia **Pobierz aktualizację**. Edytor sprawdza rozmiar i sumę SHA-256 z metadanych GitHuba. Plik zostaje w osobnym podfolderze `~/Downloads`.
-
-Najpierw zakończ operacje i zapisz lub odrzuć oczekujące zmiany. W zainstalowanej wersji Windows wybierz **Zaktualizuj i uruchom ponownie** i zaakceptuj UAC. Po zamknięciu edytora program pomocniczy sprawdza ponownie sumę pełnego instalatora, uruchamia go bez kreatora, weryfikuje zainstalowaną wersję i otwiera edytor jako zwykły użytkownik. Po anulowaniu UAC uruchom edytor ręcznie. Na macOS i Debianie można zlecić otwarcie instalatora przy zamknięciu okna. W przypadku portable, ZIP ze źródłami i AppImage po zamknięciu edytora podmień program ręcznie, zachowując dane i ustawienia.
-
-### Wymiana backupów z Cockpitem
-
-W **Historii** wybierz **Eksportuj .jfbackup** przy zapisanej kopii.
-Program zapisze plik w głównym folderze backupów i wyświetli ścieżkę.
-Wtyczka Cockpit od wersji 0.9.1 pozwala go wczytać przez **Importuj backup**.
-W drugą stronę użyj eksportu we wtyczce i wybierz **Historia → Importuj backup**
-w aplikacji. Zaimportowany plik pojawi się na liście ręcznych kopii.
-Przywrócenie wymaga osobnego potwierdzenia. Ścieżki do mediów nie są konwertowane.
-
-Plik zawiera pełną bazę, w tym prywatne dane kont. Nie jest zaszyfrowany.
-Suma SHA-256 wykrywa uszkodzenia. Importuj tylko pliki z zaufanego źródła.
-
-### Zmiany w 1.0.2
-
 Prawy przycisk myszy i **Usuń** usuwają tytuł razem z jego pozycjami w drzewie z kopii roboczej. Foldery strukturalne, generowane widoki Jellyfina i rekord zastępczy UserData są ukryte w widokach edycji.
 
 Okno Połączenie pamięta ostatni potwierdzony port i ponawia sprawdzanie co około pięć sekund, dopóki jest otwarte, a Jellyfin nie odpowiada. Port można zmienić przyciskiem **Port…**.
@@ -408,7 +403,7 @@ Edytor zapisuje wybrany motyw w ustawieniach. Domyślny jest Auto. Gdy brak WebV
 - Program i Jellyfin w różnych przestrzeniach montowania (host vs kontener) → ścieżki kontenera mogą wyjść jako „brak" (chroni blokada usuwania).
 - macOS: brak `/proc` — nie wykryje odłączonego wolumenu, tylko brak folderu.
 - Montowania systemd `automount` (bez fstab) nie są rozpoznawane jako oczekiwane.
-- `.sql`/`.sql.gz` są importowane; jeśli system nie ma `sqlite3` CLI, używany jest wbudowany parser (wolniejszy przy bardzo dużych dumpach).
+- Import `.sql` i `.sql.gz` działa bez zewnętrznego programu `sqlite3`.
 - W trybie LIMITED miniatury z chronionych folderów się nie wyświetlą.
 - Zwykła lista jest stronicowana (`limit`/`offset`), ale sortowanie „najpierw problemy" i „tylko problemy" pobiera wszystkie pasujące wiersze do analizy — przy bardzo dużych bibliotekach (setki tysięcy) może to być wolne.
 
@@ -418,4 +413,24 @@ Przenośne EXE i instalatory NSIS są opisane w [dokumentacji Windows](windows/R
 
 ## 19. Wersjonowanie
 
-Schemat **X.Y.Z**: `X` — główna linia / duża zmiana, `Y` — dodanie funkcji, `Z` — poprawka lub bardzo mała zmiana (np. `0.7.1`). Publiczna linia main używa **1.0.x** od 1.0.0; historia wydań znajduje się w `Wersje.md`. Każda zmiana = nowy commit i **nowy tag** `vX.Y.Z` (tagi są niezmienne; commity nigdy nie są usuwane; dokumentacja bez osobnego tagu). Każda wersja ma też **release GitHub z ZIP-em**. ZIP release zawiera program, UI, README/licencję i changelogi; bez testowych baz, analizy i danych runtime. Paczkę buduje `python scripts/build_release.py vX.Y.Z`. Bieżące wydanie to `1.0.4`.
+Lokalne kompilacje mają czwarty numer, np. `1.0.4.23`. Zwiększaj go przy kolejnych
+testach bez publikacji. W Windows każdy człon musi mieścić się w zakresie 0–65535.
+Aktualizator sprawdza wyłącznie oficjalne wydania trzyczłonowe na GitHubie.
+Wersja `1.0.4.23` pomija `1.0.4` i przyjmuje `1.0.5`. Przy wydaniu usuń czwarty
+człon i zwiększ wersję publiczną. Tagi i changelog dotyczą wydań publicznych.
+
+Schemat **X.Y.Z**: `X` — główna linia / duża zmiana, `Y` — dodanie funkcji, `Z` — poprawka lub bardzo mała zmiana (np. `0.7.1`). Publiczna linia main używa **1.0.x** od 1.0.0; wcześniejsze 0.x.x i historyczne wydania rozwojowe 1.x pozostają w `Wersje.md`. Każde oficjalne wydanie ma własny commit i **nowy tag** `vX.Y.Z` (tagi są niezmienne; commity nigdy nie są usuwane; dokumentacja bez osobnego tagu). Każde oficjalne wydanie ma też **release GitHub z ZIP-em**. ZIP release zawiera program, UI, README/licencję i changelogi; bez testowych baz, analizy i danych runtime. Paczkę buduje `python scripts/build_release.py vX.Y.Z`. Bieżące wydanie to `1.0.5`.
+
+## Zabezpieczenia wersji 1.0.5
+
+- Do pracy zdalnej zalecamy Cockpit albo tunel SSH. Bezpośredni LAN uruchamiaj w terminalu, np. `python3 jf_browser.py --host 192.168.1.20 --tls-cert cert.pem --tls-key key.pem --no-browser`. Certyfikat musi obejmować używany adres IP i być zaufany przez klienta. Login `editor`, hasło co najmniej 16 znaków podajesz przy starcie. Po pięciu błędach obowiązuje czasowa blokada danego IP do minuty. Użytkownicy tej instancji współdzielą sesję. Aktualizacje uruchamiaj lokalnie.
+- Zwykły użytkownik może otwierać grafiki ze swoich katalogów i udziałów. Obca baza może wskazać prywatne zdjęcie. Przy odczycie z podwyższonymi uprawnieniami domyślne katalogi to `%ProgramData%\Jellyfin\Server\metadata` albo `/var/lib/jellyfin/metadata`, `/config/metadata`, `/metadata`. Dodatkowe katalogi podawaj przy starcie, np. `--image-dir /mnt/filmy --image-dir /mnt/seriale`. Wskaż rzeczywisty katalog. Nie zatwierdzaj całego dysku.
+- JPEG, PNG, GIF, BMP i WebP do 50 MiB, 32 mln pikseli i 16384 pikseli na osi są zamieniane na statyczny PNG do 1600 pikseli na osi. Niedozwolone obrazy nie mają podglądu.
+- Import do 32 GiB, także po rozpakowaniu SQL. Wymagane wolne miejsce na kopię roboczą i rezerwę. Limit wiersza lub polecenia SQL wynosi 16 mln znaków (16 × 1024²), a od Pythona 3.11 dodatkowy limit wartości SQLite to 16 MiB.
+- Pobranie nowszej wersji przez edytor wymaga podpisu Ed25519 i zgodności SHA-256. W wersji roboczej bez skonfigurowanego klucza publicznego instalacja automatyczna jest zablokowana.
+
+### Instalacja i odzyskiwanie
+
+- Ręczny generator tworzy skrypt PowerShell `.ps1` dla Windows i `.sh` dla Linux/macOS. Przed użyciem sprawdź nazwę usługi i ścieżkę bazy oraz wykonaj kopię zapasową. Skrypt wymaga programu sqlite3.
+- Wbudowane okna otwierają lokalny serwer edytora. Skrypty strony wymagają jednorazowego identyfikatora CSP. Zmiana języka i motywu zachowuje dotychczasowe ustawienia.
+- Instalator Windows przygotowuje nową wersję w oddzielnym katalogu. Przy błędzie przenoszenia lub kontroli wersji próbuje przywrócić pliki programu. Nie zastępuje to kopii bazy. Wynik automatycznej aktualizacji znajdziesz w `%LOCALAPPDATA%\JellyfinDBEditor\updates.log`. Kod 42 oznacza niepełne odzyskanie. Zachowaj katalog `.jf-update-*` w folderze programu. Linux i macOS przekazują aktualizację instalatorowi systemowemu.

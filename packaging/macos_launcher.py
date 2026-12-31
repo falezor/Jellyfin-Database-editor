@@ -7,6 +7,10 @@ import tempfile
 import time
 import traceback
 
+if not (Path(__file__).parent / 'jf_navigation.py').exists():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import jf_navigation
+
 
 def dialog(message, buttons):
     script = f'on run argv\n display dialog (item 1 of argv) with title "Jellyfin DB Editor" buttons {buttons}\nend run'
@@ -17,6 +21,8 @@ def dialog(message, buttons):
 def open_editor(url):
     import webview
 
+    jf_navigation.mac_origin = url
+    webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = False
     webview.settings["ALLOW_DOWNLOADS"] = True
     webview.create_window("Jellyfin DB Editor", url, width=1280, height=820,
                           min_size=(800, 600), confirm_close=False)
@@ -29,8 +35,8 @@ def wait_for_url(server, url_file):
         if server.poll() is not None:
             raise RuntimeError("The local server stopped during startup.")
         if url_file.exists():
-            url = url_file.read_text().strip()
-            if url.startswith("http://127.0.0.1:") and url.split(":")[-1].isdigit():
+            url = jf_navigation.local_address(url_file.read_text())
+            if url:
                 return url
         time.sleep(0.1)
     raise TimeoutError("The local server did not start in time.")

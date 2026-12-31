@@ -12,6 +12,10 @@ $root = Split-Path -Parent $PSScriptRoot
 $versionLine = Select-String -Path (Join-Path $root "jf_browser.py") -Pattern '^APP_VERSION\s*=\s*["'']([^"'']+)["'']' | Select-Object -First 1
 if (-not $versionLine) { throw "APP_VERSION not found in jf_browser.py" }
 $version = $versionLine.Matches[0].Groups[1].Value
+if ($version -notmatch '^[0-9]{1,5}(\.[0-9]{1,5}){2,3}$' -or
+    ($version.Split('.') | Where-Object { [int]$_ -gt 65535 })) {
+    throw "Expected X.Y.Z or X.Y.Z.N with Windows version components from 0 to 65535."
+}
 
 if (-not $PayloadX64) {
     $PayloadX64 = Join-Path $env:USERPROFILE "Downloads\jellyfin-db-editor_${version}_windows_x64_portable"
@@ -47,7 +51,8 @@ if ($Offline) {
     }
     $signature = Get-AuthenticodeSignature $WebView2OfflineX64
     if ($signature.Status -ne "Valid" -or
-        $signature.SignerCertificate.Subject -notmatch "Microsoft Corporation") {
+        $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'Microsoft Corporation' -or
+        $signature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
         throw "WebView2 offline installer must be a valid Microsoft-signed file: $WebView2OfflineX64"
     }
 }

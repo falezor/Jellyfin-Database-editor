@@ -2,6 +2,14 @@
 
 ## 1.0.x
 
+### 1.0.5 (2026-12-31)
+
+- Desktop updates verify Ed25519 signatures and SHA-256. A local build such as `1.0.5.1` skips `1.0.5` and accepts the next public stable release.
+- On upload, simple metadata edits survive a Jellyfin shutdown when the edited rows are unchanged. Conflicts preserve the working copy for review.
+- Fixed startup under Program Files, session backup messages, history exports, temporary WAL/SHM cleanup and service detection after restart.
+- Windows setup verifies the WebView2 download and can roll back a failed upgrade. LAN access requires HTTPS and authentication.
+- Added stricter image, import and navigation checks. Review the [security settings](https://github.com/falezor/Jellyfin-Database-editor/blob/main/README-extensive.md#security-in-105) before using remote access.
+
 ### 1.0.4 (2026-12-28)
 
 - **Database Repair** checks foreign keys on the working copy, restores a missing Jellyfin placeholder and previews orphaned viewing history. Deleting orphaned history forces a backup on upload.

@@ -775,11 +775,12 @@ def _shell_execute(exe, params, workdir, timeout, pipe, request):
         com_ready = False
     try:
         ok = api["shell32"].ShellExecuteExW(ctypes.byref(info))
+        # COM cleanup can overwrite ctypes' saved Windows error.
+        err = 0 if ok else ctypes.get_last_error()
     finally:
         if com_ready and ole32 is not None:
             ole32.CoUninitialize()
     if not ok:
-        err = ctypes.get_last_error()
         return {"launched": False, "cancelled": err == ERROR_CANCELLED,
                 "error": error_text(err) if err else "UAC launch failed",
                 "winerror": err}

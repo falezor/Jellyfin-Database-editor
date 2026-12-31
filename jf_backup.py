@@ -54,7 +54,7 @@ def export_file(path, output, origin):
 
 def receive(source, size, output, directory, portable=False):
     """Read exactly one framed file. The caller publishes only after validation."""
-    if size < 512 or size % 512 not in (0, HEADER_SIZE):
+    if type(size) is not int or not 512 <= size <= 32 * 1024**3 or size % 512 not in (0, HEADER_SIZE):
         raise ValueError("Invalid SQLite file size")
     if size > shutil.disk_usage(directory).free - 64 * 1024**2:
         raise ValueError("Insufficient free space")

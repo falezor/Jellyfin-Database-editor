@@ -63,7 +63,7 @@ class AuthTests(unittest.TestCase):
         self.assertTrue(j.get_authorized(h, {}))
         h2 = FakeRequest({'X-Token': '0123456789abcdef0123456789abcdef'})
         self.assertTrue(j.get_authorized(h2, {}))
-        self.assertTrue(j.get_authorized(FakeRequest(), {'t': ['0123456789abcdef0123456789abcdef']}))
+        self.assertFalse(j.get_authorized(FakeRequest(), {'t': ['0123456789abcdef0123456789abcdef']}))
         self.assertFalse(j.get_authorized(FakeRequest(), {}))
 
 
@@ -488,7 +488,20 @@ class VersionTests(unittest.TestCase):
         text = (ROOT / 'Versions.md').read_text(encoding='utf-8')
         match = re.search(r'^### (\d+\.\d+\.\d+)', text, re.M)
         self.assertIsNotNone(match)
-        self.assertEqual(j.APP_VERSION, match.group(1))
+        self.assertRegex(j.APP_VERSION, r'^\d+\.\d+\.\d+(?:\.\d+)?$')
+        self.assertEqual('.'.join(j.APP_VERSION.split('.')[:3]), match.group(1))
+
+    def test_installer_versions(self):
+        import runpy
+        parts = runpy.run_path(str(ROOT / 'windows/build_exe.py'))['version_parts']
+        self.assertEqual(parts('1.0.4'), (1, 0, 4, 0))
+        self.assertEqual(parts('1.0.4.23'), (1, 0, 4, 23))
+        for value in ('1.0.4.23.1', '1.0.4.65536', '1.0.4.test'):
+            with self.assertRaises(SystemExit):
+                parts(value)
+        short = runpy.run_path(str(ROOT / 'packaging/build_macos.py'))['short_version']
+        self.assertEqual(short('1.0.4.23'), '1.0.4')
+        self.assertEqual(short('1.0.5'), '1.0.5')
 
 
 class DataDirChangeTests(unittest.TestCase):

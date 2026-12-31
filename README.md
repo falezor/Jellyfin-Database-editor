@@ -44,24 +44,24 @@ detection and service controls vary by operating system.
 
 ## Downloads
 
-Version **1.0.4**:
+Version **1.0.5**:
 
 | Package | Download |
 |---|---|
-| Windows online (x64) | [Download the online installer (.exe)](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.4/jellyfin-db-editor_1.0.4_windows_x86_x64_setup.exe) |
-| Windows offline (x64 WebView2) | [`jellyfin-db-editor_1.0.4_windows_x64_offline_setup.exe`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.4/jellyfin-db-editor_1.0.4_windows_x64_offline_setup.exe) |
-| Windows portable (x64) | [`jellyfin-db-editor_1.0.4_windows_x64_portable.zip`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.4/jellyfin-db-editor_1.0.4_windows_x64_portable.zip) |
-| Debian / Ubuntu | [`jellyfin-db-editor_1.0.4.deb`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.4/jellyfin-db-editor_1.0.4.deb) |
-| Linux AppImage (x86_64) | [`Jellyfin-DB-Editor-1.0.4-x86_64.AppImage`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.4/Jellyfin-DB-Editor-1.0.4-x86_64.AppImage) |
-| macOS Apple silicon (DMG) | [`Jellyfin-DB-Editor-1.0.4-macOS-arm64.dmg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.4/Jellyfin-DB-Editor-1.0.4-macOS-arm64.dmg) |
-| macOS Apple silicon (PKG) | [`Jellyfin-DB-Editor-1.0.4-macOS-arm64.pkg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.4/Jellyfin-DB-Editor-1.0.4-macOS-arm64.pkg) |
-| macOS Intel (DMG) | [`Jellyfin-DB-Editor-1.0.4-macOS-x86_64.dmg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.4/Jellyfin-DB-Editor-1.0.4-macOS-x86_64.dmg) |
-| macOS Intel (PKG) | [`Jellyfin-DB-Editor-1.0.4-macOS-x86_64.pkg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.4/Jellyfin-DB-Editor-1.0.4-macOS-x86_64.pkg) |
-| Python source | [`jellyfin-db-editor_1.0.4.zip`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.4/jellyfin-db-editor_1.0.4.zip) |
+| Windows online (x64) | [Download the online installer (.exe)](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.5/jellyfin-db-editor_1.0.5_windows_x86_x64_setup.exe) |
+| Windows offline (x64 WebView2) | [`jellyfin-db-editor_1.0.5_windows_x64_offline_setup.exe`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.5/jellyfin-db-editor_1.0.5_windows_x64_offline_setup.exe) |
+| Windows portable (x64) | [`jellyfin-db-editor_1.0.5_windows_x64_portable.zip`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.5/jellyfin-db-editor_1.0.5_windows_x64_portable.zip) |
+| Debian / Ubuntu | [`jellyfin-db-editor_1.0.5.deb`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.5/jellyfin-db-editor_1.0.5.deb) |
+| Linux AppImage (x86_64) | [`Jellyfin-DB-Editor-1.0.5-x86_64.AppImage`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.5/Jellyfin-DB-Editor-1.0.5-x86_64.AppImage) |
+| macOS Apple silicon (DMG) | [`Jellyfin-DB-Editor-1.0.5-macOS-arm64.dmg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.5/Jellyfin-DB-Editor-1.0.5-macOS-arm64.dmg) |
+| macOS Apple silicon (PKG) | [`Jellyfin-DB-Editor-1.0.5-macOS-arm64.pkg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.5/Jellyfin-DB-Editor-1.0.5-macOS-arm64.pkg) |
+| macOS Intel (DMG) | [`Jellyfin-DB-Editor-1.0.5-macOS-x86_64.dmg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.5/Jellyfin-DB-Editor-1.0.5-macOS-x86_64.dmg) |
+| macOS Intel (PKG) | [`Jellyfin-DB-Editor-1.0.5-macOS-x86_64.pkg`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.5/Jellyfin-DB-Editor-1.0.5-macOS-x86_64.pkg) |
+| Python source | [`jellyfin-db-editor_1.0.5.zip`](https://github.com/falezor/Jellyfin-Database-editor/releases/download/v1.0.5/jellyfin-db-editor_1.0.5.zip) |
 
 Both Windows installers offer optional WebView2 setup and install the editor
 for all users. The online version downloads the runtime from Microsoft. The
-offline version includes the x64 runtime. Windows and macOS packages are unsigned.
+offline version includes the x64 runtime. Windows and macOS packages lack platform code signatures.
 
 ## Platform support
 
@@ -97,6 +97,8 @@ The plugin requires a local Jellyfin service managed by systemd.
 [Download the GUI or CLI installer](https://github.com/falezor/cockpit-jellyfin-db-editor/releases/latest)
 
 ## Desktop updates
+
+Starting with 1.0.5 the updater requires both an Ed25519 signature (the matching `.sig` asset) and SHA-256. Local builds use four numbers, for example `1.0.5.1`. They skip the matching base release and can update to a newer three-part stable version. Install 1.0.5 manually on early test builds without a pinned public key.
 
 The local desktop UI checks [public stable releases](https://github.com/falezor/Jellyfin-Database-editor/releases/latest) in the background once every 24 hours while open, or on the next launch. **Settings → Updates** lets you disable this check or check manually. The last result and preference are saved beside the settings file. Checks send no database contents or paths to GitHub.
 
@@ -144,15 +146,15 @@ The application stores user data outside `Program Files`.
 ### Linux `.deb`
 
 ```bash
-sudo apt install ./jellyfin-db-editor_1.0.4.deb
+sudo apt install ./jellyfin-db-editor_1.0.5.deb
 jellyfin-db-editor
 ```
 
 ### Linux AppImage
 
 ```bash
-chmod +x Jellyfin-DB-Editor-1.0.4-x86_64.AppImage
-./Jellyfin-DB-Editor-1.0.4-x86_64.AppImage
+chmod +x Jellyfin-DB-Editor-1.0.5-x86_64.AppImage
+./Jellyfin-DB-Editor-1.0.5-x86_64.AppImage
 ```
 
 ### macOS
@@ -164,12 +166,17 @@ an installation destination.
 ### From source
 
 ```bash
+python3 -m pip install Pillow cryptography
 python3 jf_browser.py
 # Default URL: http://127.0.0.1:8099 (the port can change if busy)
 ```
 
 Optional: `python3 jf_browser.py --db /path/to/jellyfin.db`. On first run, the
 setup wizard asks for a data folder and a database.
+
+Local access stays on loopback. For network administration use Cockpit or an SSH
+tunnel. Direct LAN use requires HTTPS, a numeric IPv4 address and an interactive
+password. See the extended guide for approved elevated artwork directories.
 
 ## Documentation
 

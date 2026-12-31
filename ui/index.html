@@ -660,7 +660,7 @@ function openWin(id){
 }
 function closeWin(id){
   $(id).style.display='none';
-  if(id==='#win_conn'){
+  if(id==='#win_conn'&&jfLast?.state!=='starting'){
     clearTimeout(jfRetry);
     jfRetry=null;
   }
@@ -1130,7 +1130,8 @@ $('#upload').onclick=async()=>{
   await refreshSvc(); await refreshJf(true);
   const managed=i.platform==='windows'&&svcInfo&&svcInfo.kind==='windows';
   const running=managed&&((jfLast&&jfLast.state==='running')||svcInfo.running===true);
-  const summary=(i.repair?repairUI.title()+'\n':'')+t('upload_confirm',{src:i.src,n:i.dirty,bk:bk?t('yes'):t('no_unchecked')});
+  const reuse=bk&&i.session_backup&&i.repair?.mode!=='purge';
+  const summary=(i.repair?repairUI.title()+'\n':'')+t('upload_confirm',{src:i.src,n:i.dirty,bk:reuse?t('backup_session'):bk?t('yes'):t('no_unchecked')});
   const choice=await askModal({
     title:t('upload'),
     text:running?summary+'\n\n'+t('win_upload_service_note'):summary,
@@ -1165,7 +1166,7 @@ $('#upload').onclick=async()=>{
   }
   sel.clear();updCnt();rows=[];view=null;$('#tree').innerHTML='';$('#title').textContent=t('choose_item');
   await refreshStatus();await loadTypes();await loadList();
-  const msg=t('upload_done',{n:r.sent,backup:r.backup?t('backup_yes',{path:r.backup}):t('backup_none'),
+  const msg=t('upload_done',{n:r.sent,backup:r.backup?t('backup_yes',{path:r.backup}):r.session_backup_used?t('backup_session'):t('backup_none'),
     rebased:r.rebased?t('rebased_note'):''});
   if(stop.managed){
     await refreshJf(true);await refreshSvc();
@@ -1177,36 +1178,51 @@ $('#upload').onclick=async()=>{
   }
   refreshDisks();
 };
-function shq(s){return "'"+String(s||'').replace(/'/g,"'\\''")+"'"}
-function sqlStopStart(){
-  const win=priv.platform==='windows';
-  const k=svcInfo&&svcInfo.kind, n=(svcInfo&&svcInfo.name)||'jellyfin';
-  if(win){
-    if(k==='windows') return {stop:'sc.exe stop "'+n+'"',start:'sc.exe start "'+n+'"'};
-    return {stop:'# Zatrzymaj Jellyfin (np. sc.exe stop <nazwa_uslugi>)',start:'# Uruchom Jellyfin ponownie'};
+function shellValue(value,win){
+  const s=String(value);
+  if(!s||/[\0\r\n\u2018-\u201b]/.test(s)||s.startsWith('-'))throw Error(t('sql_none'));
+  return "'"+s.replace(/'/g,win?"''":"'\\''")+"'";
+}
+function cleanupScript(ids,path,service,win){
+  // Hex-encode UTF-8 so neither sqlite shell commands nor here-doc delimiters
+  // can be introduced by an ID. Keep numeric-string IDs as text.
+  const literal=id=>"CAST(X'"+Array.from(new TextEncoder().encode(String(id)),
+    b=>b.toString(16).padStart(2,'0')).join('')+"' AS TEXT)";
+  const file=shellValue(path,win);
+  let stop='# Stop Jellyfin manually',start='# Start Jellyfin manually';
+  if(service&&service.name){
+    const name=shellValue(service.name,win);
+    if(win&&service.kind==='windows'){
+      if(!/^[A-Za-z0-9_. $-]+$/.test(service.name))throw Error(t('sql_none'));
+      stop='Stop-Service -Name '+name+' -ErrorAction Stop';
+      start='Start-Service -Name '+name+' -ErrorAction Stop';
+    }else if(!win&&['docker','systemd'].includes(service.kind)){
+      const cmd=service.kind==='docker'?'sudo docker ':'sudo systemctl ';
+      stop=cmd+'stop -- '+name+' || exit 1';start=cmd+'start -- '+name;
+    }
   }
-  if(k==='docker') return {stop:'sudo docker stop '+shq(n),start:'sudo docker start '+shq(n)};
-  if(k==='systemd') return {stop:'sudo systemctl stop '+shq(n),start:'sudo systemctl start '+shq(n)};
-  return {stop:'# Zatrzymaj Jellyfin (systemctl stop jellyfin / docker stop jellyfin)',start:'# Uruchom Jellyfin ponownie'};
+  let sql='BEGIN;\n';
+  for(let i=0;i<ids.length;i+=100)
+    sql+='DELETE FROM "BaseItems" WHERE "Id" IN (\n  '+ids.slice(i,i+100).map(literal).join(',\n  ')+'\n);\n';
+  sql+='SELECT changes();\nCOMMIT;\n';
+  if(win)return stop+"\ntry {\n@'\n"+sql+"'@ | & sqlite3.exe -bail "+file+
+    "\nif ($LASTEXITCODE -ne 0) { throw 'SQLite failed' }\n} finally {\n"+start+"\n}\n";
+  return stop+'\nsudo sqlite3 -bail '+file+" <<'SQL'\n"+sql+"SQL\nresult=$?\n"+start+'\nexit "$result"\n';
 }
 $('#gen').onclick=async()=>{
   const ids=[...sel];
   if(!ids.length){alert(t('sql_none'));return}
   await refreshDisks();
-  const risk=riskySel();
+  const risk=riskyItems(rows.filter(r=>sel.has(r.Id)));
   if(risk&&!confirm(t('force_prompt',{disks:risk.join('\n')})))return;
-  const svc=sqlStopStart();
-  const sqlcmd=(priv.platform==='windows'?'sqlite3 ':'sudo sqlite3 ')+shq(src);
-  let s=svc.stop+'\n'+sqlcmd+" <<'SQL'\nBEGIN;\n";
-  for(let i=0;i<ids.length;i+=100)
-    s+="DELETE FROM BaseItems WHERE Id IN (\n  "+ids.slice(i,i+100).map(x=>"'"+x+"'").join(",\n  ")+"\n);\n";
-  s+="SELECT changes();\nCOMMIT;\nSQL\n"+svc.start+'\n';
-  $('#sql').value=s; $('#sql').scrollTop=0; openWin('#win_sql');
+  try{$('#sql').value=cleanupScript(ids,src,svcInfo,priv.platform==='windows')}
+  catch(error){alert(error.message);return}
+  $('#sql').scrollTop=0; openWin('#win_sql');
 };
 $('#copy').onclick=()=>navigator.clipboard.writeText($('#sql').value);
 $('#dl').onclick=()=>{
-  const blob=new Blob([$('#sql').value],{type:'text/plain;charset=utf-8'});
-  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='jellyfin_cleanup.sql';
+  const blob=new Blob([priv.platform==='windows'?'\ufeff':'',$('#sql').value],{type:'text/plain;charset=utf-8'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=priv.platform==='windows'?'jellyfin_cleanup.ps1':'jellyfin_cleanup.sh';
   document.body.append(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href),3000);
 };
@@ -1893,6 +1909,8 @@ function renderJf(i,clearHint=true){
     const nm=i.info.ServerName;
     st.textContent=nm?t('jf_running',{ver:i.info.Version,name:nm,port:i.port})
                      :t('jf_running_noname',{ver:i.info.Version,port:i.port});
+  }else if(i.state==='starting'){
+    st.className='';st.textContent=t('hint_starting');
   }else if(i.state==='wrong'){
     st.className='bad';
     st.textContent=t('jf_wrong',{port:i.port,src:i.source,detail:i.detail});
@@ -1902,7 +1920,7 @@ function renderJf(i,clearHint=true){
   }
 }
 function scheduleJfRetry(){
-  if($('#win_conn').style.display!=='flex')return;
+  if($('#win_conn').style.display!=='flex'&&jfLast?.state!=='starting')return;
   jfRetry=setTimeout(()=>{
     jfRetry=null;
     if(busyN)scheduleJfRetry();
@@ -2097,6 +2115,7 @@ function updateTop(){
   const has=svcInfo&&svcInfo.kind;
   if(st){
     if(i.state==='running'){st.className='run';st.textContent=t('svc_state_running',{ver:i.info.Version})}
+    else if(i.state==='starting'){st.className='';st.textContent=t('hint_starting')}
     else if(i.state==='wrong'){st.className='bad';st.textContent=t('svc_state_wrong',{port:i.port})}
     else{st.className='off';st.textContent=t('svc_state_off')}
   }
@@ -2245,6 +2264,7 @@ async function stopJfForWrite(){
   const info=await refreshStatus();
   if(info.kind==='upload') return {ok:true, stopped:false};
   await refreshJf(true); await refreshPriv(); await refreshSvc();
+  if(jfLast?.state==='starting'){showHint(t('hint_starting'),5000);return {ok:false,stopped:false}}
   if(!(jfLast&&jfLast.state==='running')) return {ok:true, stopped:false};
   const can=svcInfo&&svcInfo.kind;
   if(!serviceAutoOn()){

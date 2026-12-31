@@ -24,6 +24,16 @@ RESTART_EXIT = 73
 # original user session. All paths are data, never interpolated into code.
 WINDOWS_UPDATE = r"""
 $ErrorActionPreference = 'Stop'
+function Write-UpdateResult([string]$Result) {
+    try {
+        $folder = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'JellyfinDBEditor'
+        [void][IO.Directory]::CreateDirectory($folder)
+        $log = Join-Path $folder 'updates.log'
+        $line = '{0:u} target={1} result={2}' -f [DateTime]::UtcNow,$env:JF_TARGET,$Result
+        Add-Content -LiteralPath $log -Value $line -Encoding UTF8
+    } catch { }
+}
+Write-UpdateResult 'started'
 try {
     foreach ($id in @($env:JF_BACKEND, $env:JF_LAUNCHER)) {
         $process = Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue
@@ -35,12 +45,23 @@ try {
             throw 'SHA-256 mismatch.'
         }
         $setup = Start-Process -FilePath $env:JF_INSTALLER -ArgumentList '/S' -Verb RunAs -Wait -PassThru
-        if ($setup.ExitCode -ne 0) { throw ('Installer exit code ' + $setup.ExitCode) }
+        if ($setup.ExitCode -ne 0) {
+            $result = switch ($setup.ExitCode) {
+                40 { 'staging-failed' }
+                41 { 'rolled-back' }
+                42 { 'recovery-incomplete' }
+                default { 'installer-exit-' + $setup.ExitCode }
+            }
+            Write-UpdateResult $result
+            throw $result
+        }
     } finally { $stream.Dispose() }
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($env:JF_EDITOR)
     if ($info.ProductVersion -ne $env:JF_TARGET) { throw 'Unexpected editor version.' }
     Start-Process -FilePath $env:JF_EDITOR -WorkingDirectory ([IO.Path]::GetDirectoryName($env:JF_EDITOR))
+    Write-UpdateResult 'installed-and-launched'
 } catch {
+    Write-UpdateResult ('failed-' + $_.Exception.GetType().Name)
     Add-Type -AssemblyName System.Windows.Forms
     [void][Windows.Forms.MessageBox]::Show(($_.Exception.Message + [Environment]::NewLine + $env:JF_INSTALLER), 'Jellyfin DB Editor - Update')
     exit 1
@@ -52,11 +73,41 @@ class InvalidRelease(ValueError):
     pass
 
 
-def version(value):
-    match = re.fullmatch(r'v?([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})', str(value))
-    if not match:
+# Pin raw Ed25519 public keys here before distributing a release.
+# During rotation, ship both keys in a transition release signed by the old key.
+UPDATE_KEYS = ("7d73d706103c24e550b2fc72efc2a5825060f21913917a6518b8dd730b9d62e8",)
+
+
+def signature_message(version, name, size, digest):
+    return f"JF-UPDATE-1\n{REPO}\n{version}\n{name}\n{size}\n{digest}\n".encode("ascii")
+
+
+def verify_update(signature, version, name, size, digest):
+    if not UPDATE_KEYS or len(signature) != 64:
+        raise ValueError("Missing update trust key or signature")
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError as exc:
+        raise ValueError("Update verification requires cryptography") from exc
+    message = signature_message(version, name, size, digest)
+    for key in UPDATE_KEYS:
+        try:
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(key)).verify(signature, message)
+            return
+        except InvalidSignature:
+            continue
+    raise ValueError("Untrusted update signature")
+
+
+def version(value, *, stable=False):
+    """Local X.Y.Z.N builds sort after X.Y.Z and before the next patch."""
+    if not isinstance(value, str) or not re.fullmatch(r'v?[0-9]{1,6}(?:\.[0-9]{1,6}){2,3}', value):
         raise InvalidRelease()
-    return tuple(map(int, match.groups()))
+    parts = tuple(map(int, value.lstrip('v').split('.')))
+    if stable and len(parts) != 3:
+        raise InvalidRelease()
+    return parts
 
 
 def distribution():
@@ -113,7 +164,7 @@ def latest(current, kind):
     if not isinstance(data, dict) or data.get('draft') is not False or data.get('prerelease') is not False:
         raise InvalidRelease()
     tag = data.get('tag_name')
-    newer = version(tag) > version(current)
+    newer = version(tag, stable=True) > version(current)
     v = tag.lstrip('v')
     result = dict(version=v, newer=newer, notes=str(data.get('body') or '')[:12000])
     if not newer:
@@ -135,6 +186,9 @@ def latest(current, kind):
 
 def download(asset, folder, progress):
     folder.mkdir(parents=True, exist_ok=True)
+    with request(asset['url'] + '.sig') as response:
+        signature = response.read(65)
+    verify_update(signature, asset['version'], asset['name'], asset['size'], asset['digest'])
     target = Path(tempfile.mkdtemp(prefix='Jellyfin-DB-Editor-', dir=folder))
     path = target / asset['name']
     part = target / 'download.part'
@@ -177,7 +231,7 @@ def launch(path, digest, kind, target=None):
         raise InvalidRelease()
     if kind == 'windows':
         shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-        version(target)
+        version(target, stable=True)
         env = dict(os.environ, JF_BACKEND=str(os.getpid()), JF_LAUNCHER=str(os.getppid()),
                    JF_INSTALLER=str(path), JF_HASH=digest, JF_EDITOR=sys.executable,
                    JF_TARGET=target, PYINSTALLER_RESET_ENVIRONMENT='1')
@@ -216,7 +270,7 @@ class Updater:
                 cached = data.get('asset')
                 self.asset = cached if isinstance(cached, dict) else {}
                 if self.asset:
-                    self.asset['newer'] = version(self.asset['version']) > version(current)
+                    self.asset['newer'] = version(self.asset['version'], stable=True) > version(current)
                 self.error = 'offline' if data.get('failed') else ''
             else:
                 self.last = 0
@@ -293,8 +347,28 @@ class Updater:
         with self.lock:
             self.done = count
 
+    def log_handoff(self, result):
+        # Record only the selected version and the handoff, never tokens or URLs.
+        target = self.cache.with_name(self.cache.name + '.result')
+        try:
+            self.cache.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile('w', dir=self.cache.parent, delete=False) as out:
+                json.dump(dict(time=int(time.time()), current=self.current, kind=self.kind,
+                               target=self.asset['version'], result=result), out)
+            try:
+                os.replace(out.name, target)
+            finally:
+                Path(out.name).unlink(missing_ok=True)
+        except OSError:
+            self.saved = False
+
     def finish(self):
         with self.lock:
             if self.armed and self.path and self.phase == 'idle':
                 self.armed = False
-                launch(self.path, self.asset['digest'], self.kind, self.asset['version'])
+                try:
+                    launch(self.path, self.asset['digest'], self.kind, self.asset['version'])
+                except (ValueError, OSError, subprocess.SubprocessError):
+                    self.log_handoff('handoff-failed')
+                    raise
+                self.log_handoff('installer-started')

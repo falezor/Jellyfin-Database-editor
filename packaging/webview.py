@@ -28,9 +28,10 @@ if not os.path.exists(APP):
     # Running from the source tree: packaging/webview.py -> repo root.
     APP = os.path.join(os.path.dirname(_HERE), 'jf_browser.py')
 SELFTEST = os.environ.get('JF_WEBVIEW_SELFTEST') == '1'
-URL_RE = re.compile(r'https?://[^\s]+')
+sys.path.insert(0, os.path.dirname(APP))
+from jf_navigation import local_address, local_opener, allow_navigation
 # Loopback probes must not go through a configured HTTP proxy.
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_OPENER = local_opener()
 LOGF = None
 
 USAGE = """Jellyfin DB Editor - local viewer and cleaner for jellyfin.db
@@ -102,12 +103,13 @@ def start_server(core_args):
     quit_dir = tempfile.TemporaryDirectory(prefix='jf-editor-')
     atexit.register(quit_dir.cleanup)
     env['JF_QUIT_FILE'] = os.path.join(quit_dir.name, 'quit')
+    env['JF_URL_FILE'] = os.path.join(quit_dir.name, 'url')
     proc = subprocess.Popen([sys.executable, APP, '--no-browser'] + core_args,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, encoding='utf-8', errors='replace',
                             bufsize=1, env=env)
     proc.quit_file = env['JF_QUIT_FILE']
-    state = {'url': None, 'tail': []}
+    state = {'file': env['JF_URL_FILE'], 'tail': []}
 
     def pump():
         # Tee server output to stdout and the log; capture the real URL,
@@ -120,11 +122,6 @@ def start_server(core_args):
                 LOGF.flush()
             state['tail'].append(line.rstrip('\n'))
             del state['tail'][:-40]
-            if state['url'] is None:
-                match = URL_RE.search(line)
-                if match and ('Otwórz' in line or 'Open' in line
-                              or match.group(0).startswith('http://127.0.0.1:')):
-                    state['url'] = match.group(0)
 
     threading.Thread(target=pump, daemon=True).start()
     return proc, state
@@ -137,7 +134,11 @@ def wait_server(proc, state, timeout=30):
             return None
         # Only trust the URL announced by the server itself; probing the
         # expected port could hit an unrelated listener.
-        url = state['url']
+        try:
+            with open(state['file'], encoding='ascii') as f:
+                url = local_address(f.read(256))
+        except (OSError, UnicodeError):
+            url = None
         if url:
             try:
                 with _OPENER.open(url, timeout=0.5) as response:
@@ -279,6 +280,17 @@ def run_window(url, proc):
             Gtk.main_quit()
         return True
 
+    def policy(_view, decision, kind):
+        if kind not in (WebKit2.PolicyDecisionType.NAVIGATION_ACTION, WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION):
+            return False
+        action = decision.get_navigation_action()
+        uri = action.get_request().get_uri()
+        if not allow_navigation(url, uri, action.is_user_gesture()):
+            decision.ignore()
+            return True
+        return False
+
+    web.connect('decide-policy', policy)
     web.connect('load-failed', on_load_failed)
     if SELFTEST:
         def loaded(_view, event):
@@ -320,7 +332,7 @@ def main():
     force_browser = '--browser' in args
     no_window = '--no-window' in args
     core_args = [arg for arg in args if arg not in ('--browser', '--no-window')]
-    if '--no-browser' in core_args:
+    if '--no-browser' in core_args or find_opt(core_args, '--host') not in (None, '127.0.0.1'):
         os.execv(sys.executable, [sys.executable, APP] + core_args)
 
     port = find_opt(core_args, '--port')

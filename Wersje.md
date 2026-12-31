@@ -2,6 +2,14 @@
 
 ## 1.0.x
 
+### 1.0.5 (2026-12-31)
+
+- Aktualizator sprawdza podpis Ed25519 i SHA-256. Lokalna wersja `1.0.5.1` pomija `1.0.5` i przyjmie kolejne stabilne wydanie.
+- Przy zapisie proste edycje metadanych przechodzą na świeżą kopię, jeśli Jellyfin nie zmienił edytowanych rekordów. Konflikt zachowuje kopię roboczą.
+- Poprawiono start z Program Files, komunikaty kopii sesji, eksport historii, usuwanie plików WAL/SHM kopii roboczych i wykrywanie usługi po restarcie.
+- Instalator Windows weryfikuje WebView2 i może wycofać nieudaną aktualizację. Dostęp LAN wymaga HTTPS i uwierzytelnienia.
+- Zaostrzono kontrolę grafiki, importu danych i nawigacji.
+
 ### 1.0.4 (2026-12-28)
 
 - **Naprawa bazy** sprawdza klucze obce na kopii roboczej, przywraca brakujący rekord PLACEHOLDER i pokazuje osierocone wpisy historii oglądania. Ich usunięcie wymusza backup przy wysyłaniu.
